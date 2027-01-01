@@ -255,7 +255,8 @@ export interface PartialSaveResult {
   /**
    * ISO-8601 timestamp after which the token stops working unless the draft is
    * saved again (the plugin's `saveResumeExpiryDays`, default 30 days). Loading
-   * an expired token rejects with `FormFlowError` code `'expired'`.
+   * an expired token rejects with `FormFlowError` code `'not_found'` and
+   * `reason: 'expired'`.
    */
   expiresAt: string;
 }
