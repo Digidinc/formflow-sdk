@@ -1,5 +1,15 @@
 # @formflowjs/react
 
+## 1.1.0
+
+### Patch Changes
+
+- Updated dependencies [6161ed7]
+- Updated dependencies [6161ed7]
+- Updated dependencies [6161ed7]
+- Updated dependencies [6161ed7]
+  - @formflowjs/core@1.1.0
+
 ## 1.0.6
 
 ### Patch Changes

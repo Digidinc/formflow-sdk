@@ -1,5 +1,11 @@
 # @formflowjs/example-react-vite
 
+## 0.0.8
+
+### Patch Changes
+
+- @formflowjs/react@1.1.0
+
 ## 0.0.7
 
 ### Patch Changes
