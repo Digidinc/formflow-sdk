@@ -55,6 +55,39 @@ export const freeFieldsForm: FormSchema = {
   },
 };
 
+/** NPS (0–10) rating with a follow-up shown only for a score of 0. */
+export const npsForm: FormSchema = {
+  title: 'NPS',
+  slug: 'nps-form',
+  fields: [
+    field({
+      type: 'rating',
+      name: 'score',
+      label: 'Score',
+      required: true,
+      order: 0,
+      validation: [
+        { type: 'min', value: 0 },
+        { type: 'max', value: 10 },
+      ],
+    }),
+    field({
+      type: 'textarea',
+      name: 'why',
+      label: 'Why?',
+      order: 1,
+      conditional: { field: 'score', operator: 'equals', value: '0' },
+    }),
+  ],
+  settings: {
+    submitButtonText: 'Submit',
+    showResetButton: false,
+    resetButtonText: 'Reset',
+    layout: 'single',
+    spam: { honeypot: false },
+  },
+};
+
 /** A form with a conditional field that depends on `contact_method`. */
 export const conditionalForm: FormSchema = {
   title: 'Conditional',

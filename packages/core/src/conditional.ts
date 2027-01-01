@@ -2,6 +2,7 @@
 
 import type { ConditionalRule } from './types';
 import { isLayoutField } from './constants';
+import { conditionalComparable } from './rating';
 
 /**
  * Determine whether a value counts as "empty" for conditional/required checks.
@@ -27,16 +28,23 @@ export function isEmptyValue(value: unknown): boolean {
  */
 export function evaluateConditional(
   conditional: ConditionalRule,
-  data: Record<string, unknown>
+  data: Record<string, unknown>,
+  sourceType?: string
 ): boolean {
   const target = data[conditional.field];
 
   switch (conditional.operator) {
     case 'equals':
-      return String(target ?? '') === String(conditional.value ?? '');
+      return (
+        conditionalComparable(target, sourceType) ===
+        conditionalComparable(conditional.value, sourceType)
+      );
 
     case 'not_equals':
-      return String(target ?? '') !== String(conditional.value ?? '');
+      return (
+        conditionalComparable(target, sourceType) !==
+        conditionalComparable(conditional.value, sourceType)
+      );
 
     case 'contains': {
       const needle = String(conditional.value ?? '');
@@ -131,7 +139,7 @@ export function partitionFieldsByVisibility<
       sourceIndex !== undefined &&
       !isLayoutField(fields[sourceIndex].type ?? '') &&
       resolveVisibility(sourceIndex) &&
-      evaluateConditional(conditional, data);
+      evaluateConditional(conditional, data, fields[sourceIndex].type);
     visibility[index] = isVisible ? 'visible' : 'hidden';
     return isVisible;
   };
@@ -141,4 +149,32 @@ export function partitionFieldsByVisibility<
   }
 
   return { visible, hidden };
+}
+
+/**
+ * Visibility predicate for validators. It answers exactly like
+ * {@link partitionFieldsByVisibility} over `allFields` (same graph, same
+ * rating-aware comparison). Fields are matched by stable identity (`id`, then
+ * `name`), not object reference, so callers may pass copies. Only a field that
+ * is not in `allFields`, or whose conditional source is not, falls back to the
+ * flat {@link isFieldVisible} rule.
+ */
+export function visibilityChecker<
+  T extends { id?: string; name: string; type?: string; conditional?: ConditionalRule },
+>(allFields: T[], data: Record<string, unknown>): (field: T) => boolean {
+  const visible = new Set(partitionFieldsByVisibility(allFields, data).visible);
+  const byId = new Map<string, T>();
+  const byName = new Map<string, T>();
+  for (const field of allFields) {
+    if (field.id !== undefined) byId.set(field.id, field);
+    byName.set(field.name, field);
+  }
+  return (field) => {
+    if (!field.conditional) return true;
+    const match =
+      (field.id !== undefined ? byId.get(field.id) : undefined) ?? byName.get(field.name);
+    return match && byName.has(field.conditional.field)
+      ? visible.has(match)
+      : isFieldVisible(field.conditional, data);
+  };
 }

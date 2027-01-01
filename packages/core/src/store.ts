@@ -357,8 +357,8 @@ export function createFormStore(
     if (!state.visibleFieldNames.includes(name)) return [];
     const result =
       field.type === 'file'
-        ? validateFiles([field], state.values)
-        : validateFields([field], state.values);
+        ? validateFiles([field], state.values, schema.fields)
+        : validateFields([field], state.values, schema.fields);
     return result.errors[name] ?? [];
   }
 

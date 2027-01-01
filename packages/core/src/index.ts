@@ -82,6 +82,9 @@ export {
   partitionFieldsByVisibility,
 } from './conditional';
 
+/* ---- rating / NPS scale ---- */
+export { parseRatingNumber, ratingScale, RATING_SCALE_LIMITS, DEFAULT_RATING_SCALE } from './rating';
+
 /* ---- file rules ---- */
 export {
   getFileInfo,

@@ -41,7 +41,8 @@ react & vue depend on core via `workspace:*`. core has ZERO runtime deps.
 Already implemented (DO NOT rewrite, import from these):
 - `types.ts` — all schema/value/result types.
 - `constants.ts` — control field names, captcha field names, field-type groups, `DEFAULT_API_PREFIX = '/api/formflow'`, helpers (`isLayoutField`, `isChoiceField`, …).
-- `conditional.ts` — `isEmptyValue`, `evaluateConditional`, `isFieldVisible` (verbatim port).
+- `conditional.ts` — `isEmptyValue`, `evaluateConditional`, `isFieldVisible` (verbatim port; equals/not_equals on a rating source compare parsed whole numbers).
+- `rating.ts` — `parseRatingNumber`, `ratingScale` (1–10 default, NPS 0–10 via a `min` rule of 0), shared by validation and conditional logic. Every min/max rule applies (strictest wins; legacy decimal bounds round inwards) and a broken rule's custom message is kept. Payloads send values as entered, so the server sees what visibility was computed on.
 - `file-rules.ts` — `getFileInfo`, `isFile`, `isFileTypeAllowed`, `validateFile`.
 
 To implement:
@@ -52,10 +53,10 @@ Port VERBATIM from `/home/bardiya/Projects/strapi-forms/server/src/services/vali
 - `coerceBoolean(value): boolean` — for required `consent` (true/'true'/1/'yes'/'on' → true).
 - `isEmpty(value)` — re-export `isEmptyValue` from conditional.ts.
 - `runValidationRule(rule, value, field, data): string | null` — same switch (minLength, maxLength, min, max, pattern, minSelected, maxSelected, minDate, maxDate, minTime, maxTime, maxSize, allowedTypes, matches, custom). Use a no-op for invalid regex (no throw); drop the `strapi.log.warn`.
-- `validateFieldType(type, value): string | null` — same per-type switch (email, url, number, phone, date, time, datetime, boolean, signature, rating, address, payment; others null).
+- `validateFieldType(type, value, rules?): string | null` — same per-type switch (email, url, number, phone, date, time, datetime, boolean, signature, rating, address, payment; others null).
 - `validateFieldOptions(field, value): string | null` — choice option whitelist.
-- `validateFields(fields, data): ValidationResult` — port of `validate()`: skip layout, skip `file`, skip hidden (`isFieldVisible`), required (+consent special), skip-empty-optional, custom rules, type check, option check. Use `field.requiredMessage ?? \`${field.label} is required\``.
-- `validateFiles(fields, data): ValidationResult` — for `file` fields, read `data[name]` as `File | File[]`; skip hidden; required-when-empty; per-file `validateFile`.
+- `validateFields(fields, data, allFields = fields): ValidationResult` — port of `validate()`: skip layout, skip `file`, skip hidden (decided by `partitionFieldsByVisibility` over `allFields`, via `visibilityChecker`, so visibility and validation always agree), required (+consent special), skip-empty-optional, custom rules, type check, option check. Use `field.requiredMessage ?? \`${field.label} is required\``.
+- `validateFiles(fields, data, allFields = fields): ValidationResult` — for `file` fields, read `data[name]` as `File | File[]`; skip hidden; required-when-empty; per-file `validateFile`.
 - `validateSubset(fields, fieldKeys: string[] | Set<string>, data)` — filter by `id` OR `name`, then `validateFields`.
 - `validateForm(fields, data): ValidationResult` — merge `validateFields` + `validateFiles`.
 

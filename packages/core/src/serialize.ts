@@ -90,7 +90,8 @@ export function buildSubmitData(
     for (const field of includedFields) {
       const value = values[field.name];
       if (value === undefined) continue;
-      // JSON keeps arrays as arrays; values pass through as-is.
+      // JSON keeps arrays as arrays; values pass through as-is, so the server
+      // evaluates conditional logic on the same values the form did.
       json[field.name] = value;
     }
     if (honeypotEntry) json[honeypotEntry.name] = honeypotEntry.value;
