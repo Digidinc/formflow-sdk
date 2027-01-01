@@ -150,3 +150,23 @@ export function partitionFieldsByVisibility<
 
   return { visible, hidden };
 }
+
+/**
+ * Visibility predicate for validators. It answers exactly like
+ * {@link partitionFieldsByVisibility} over `allFields` (same graph, same
+ * rating-aware comparison), so a field validation skips is a field the form
+ * hides, and vice versa. Only when a field's conditional source is not in
+ * `allFields` at all (an ad-hoc single-field check) does it fall back to the
+ * flat {@link isFieldVisible} rule.
+ */
+export function visibilityChecker<
+  T extends { name: string; type?: string; conditional?: ConditionalRule },
+>(allFields: T[], data: Record<string, unknown>): (field: T) => boolean {
+  const visible = new Set(partitionFieldsByVisibility(allFields, data).visible);
+  const names = new Set(allFields.map((field) => field.name));
+  return (field) =>
+    !field.conditional ||
+    (names.has(field.conditional.field)
+      ? visible.has(field)
+      : isFieldVisible(field.conditional, data));
+}

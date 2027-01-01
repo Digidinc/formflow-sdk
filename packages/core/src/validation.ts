@@ -20,12 +20,12 @@ import type {
 } from './types';
 import {
   isEmptyValue,
-  isFieldVisible,
+  visibilityChecker,
   partitionFieldsByVisibility,
 } from './conditional';
 import { isLayoutField } from './constants';
 import { isFile, validateFile, type FileLike } from './file-rules';
-import { parseRatingNumber, ratingScale, validationRuleList } from './rating';
+import { ratingValueError, validationRuleList } from './rating';
 
 /**
  * Re-export the shared "empty" predicate under the name the server validation
@@ -358,12 +358,10 @@ export function validateFieldType(
     }
 
     case 'rating': {
-      // Whole number on the field's scale: 1–10 by default, 0–10 for NPS (min
-      // rule of 0), narrowed by min/max rules. See ratingScale().
-      const scale = ratingScale(rules);
-      const n = parseRatingNumber(value);
-      if (n === null || n < scale.min || n > scale.max) {
-        return `Rating must be a whole number between ${scale.min} and ${scale.max}`;
+      // Whole number on the field's scale (see ratingScale / ratingValueError).
+      const ratingError = ratingValueError(value, rules);
+      if (ratingError) {
+        return ratingError;
       }
       break;
     }
@@ -455,19 +453,21 @@ export function validateFieldOptions(field: FormField, value: unknown): string |
  * required (with the consent special case), runs custom rules, the per-type
  * check and the option whitelist.
  *
- * This is the low-level, flat-rule validator used after authoritative graph
- * partitioning. Form-level callers should use {@link validateForm} or
- * {@link validateSubset}.
+ * A field is skipped as hidden exactly when {@link partitionFieldsByVisibility}
+ * over `allFields` hides it, so visibility and validation always agree. Pass
+ * the full schema as `allFields` when `fields` is a subset. Form-level callers
+ * should use {@link validateForm} or {@link validateSubset}.
  *
- * @remarks
- * **Graph-unaware low-level API:** form-level callers MUST first call
- * {@link partitionFieldsByVisibility} with the complete schema and pass only
- * its `visible` fields here.
- *
- * @param fields - Array of form field definitions
- * @param data   - Submission data keyed by field name
+ * @param fields    - Field definitions to validate
+ * @param data      - Submission data keyed by field name
+ * @param allFields - Full schema field list used to resolve visibility
  */
-export function validateFields(fields: FormField[], data: FormValues): ValidationResult {
+export function validateFields(
+  fields: FormField[],
+  data: FormValues,
+  allFields: FormField[] = fields
+): ValidationResult {
+  const isVisible = visibilityChecker(allFields, data);
   const errors: Record<string, string[]> = {};
 
   for (const field of fields) {
@@ -482,7 +482,7 @@ export function validateFields(fields: FormField[], data: FormValues): Validatio
     }
 
     // Skip fields hidden by their conditional rule.
-    if (!isFieldVisible(field.conditional, data)) {
+    if (!isVisible(field)) {
       continue;
     }
 
@@ -548,18 +548,19 @@ export function validateFields(fields: FormField[], data: FormValues): Validatio
  * errors; each present file is checked against the field's `maxSize`/
  * `allowedTypes` rules via {@link validateFile}.
  *
- * This is the low-level, flat-rule file validator used after authoritative
- * graph partitioning. Form-level callers should use {@link validateForm}.
+ * Hidden fields are skipped exactly as {@link validateFields} does. Form-level
+ * callers should use {@link validateForm}.
  *
- * @remarks
- * **Graph-unaware low-level API:** form-level callers MUST first call
- * {@link partitionFieldsByVisibility} with the complete schema and pass only
- * its `visible` fields here.
- *
- * @param fields - Array of form field definitions
- * @param data   - Submission data keyed by field name (file values are File|File[])
+ * @param fields    - Field definitions to validate
+ * @param data      - Submission data keyed by field name (file values are File|File[])
+ * @param allFields - Full schema field list used to resolve visibility
  */
-export function validateFiles(fields: FormField[], data: FormValues): ValidationResult {
+export function validateFiles(
+  fields: FormField[],
+  data: FormValues,
+  allFields: FormField[] = fields
+): ValidationResult {
+  const isVisible = visibilityChecker(allFields, data);
   const errors: Record<string, string[]> = {};
 
   for (const field of fields) {
@@ -568,7 +569,7 @@ export function validateFiles(fields: FormField[], data: FormValues): Validation
     }
 
     // A file field hidden by its conditional rule enforces nothing.
-    if (!isFieldVisible(field.conditional, data)) {
+    if (!isVisible(field)) {
       continue;
     }
 
@@ -631,7 +632,7 @@ export function validateSubset(
   );
 
   // Reuse the exact per-field logic on the graph-visible subset.
-  return validateFields(subset, data);
+  return validateFields(subset, data, fields);
 }
 
 /**
@@ -644,8 +645,8 @@ export function validateSubset(
  */
 export function validateForm(fields: FormField[], data: FormValues): ValidationResult {
   const { visible } = partitionFieldsByVisibility(fields, data);
-  const fieldResult = validateFields(visible, data);
-  const fileResult = validateFiles(visible, data);
+  const fieldResult = validateFields(visible, data, fields);
+  const fileResult = validateFiles(visible, data, fields);
 
   const errors: Record<string, string[]> = { ...fieldResult.errors };
   for (const [name, messages] of Object.entries(fileResult.errors)) {
