@@ -1,5 +1,12 @@
 # @formflowjs/vue
 
+## 1.2.0
+
+### Patch Changes
+
+- Updated dependencies [4925e1a]
+  - @formflowjs/core@1.2.0
+
 ## 1.1.0
 
 ### Patch Changes
