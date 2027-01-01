@@ -51,8 +51,10 @@ export function evaluateConditional(
       if (Array.isArray(target)) {
         return target.map((v) => String(v)).includes(needle);
       }
-      if (typeof target === 'string') {
-        return target.includes(needle);
+      // Numbers match like the strings multipart sends, so JSON and multipart
+      // submissions of the same answer agree.
+      if (typeof target === 'string' || typeof target === 'number') {
+        return String(target).includes(needle);
       }
       return false;
     }
@@ -154,19 +156,27 @@ export function partitionFieldsByVisibility<
 /**
  * Visibility predicate for validators. It answers exactly like
  * {@link partitionFieldsByVisibility} over `allFields` (same graph, same
- * rating-aware comparison), so a field validation skips is a field the form
- * hides, and vice versa. Only when a field's conditional source is not in
- * `allFields` at all (an ad-hoc single-field check) does it fall back to the
+ * rating-aware comparison). Fields are matched by stable identity (`id`, then
+ * `name`), not object reference, so callers may pass copies. Only a field that
+ * is not in `allFields`, or whose conditional source is not, falls back to the
  * flat {@link isFieldVisible} rule.
  */
 export function visibilityChecker<
-  T extends { name: string; type?: string; conditional?: ConditionalRule },
+  T extends { id?: string; name: string; type?: string; conditional?: ConditionalRule },
 >(allFields: T[], data: Record<string, unknown>): (field: T) => boolean {
   const visible = new Set(partitionFieldsByVisibility(allFields, data).visible);
-  const names = new Set(allFields.map((field) => field.name));
-  return (field) =>
-    !field.conditional ||
-    (names.has(field.conditional.field)
-      ? visible.has(field)
-      : isFieldVisible(field.conditional, data));
+  const byId = new Map<string, T>();
+  const byName = new Map<string, T>();
+  for (const field of allFields) {
+    if (field.id !== undefined) byId.set(field.id, field);
+    byName.set(field.name, field);
+  }
+  return (field) => {
+    if (!field.conditional) return true;
+    const match =
+      (field.id !== undefined ? byId.get(field.id) : undefined) ?? byName.get(field.name);
+    return match && byName.has(field.conditional.field)
+      ? visible.has(match)
+      : isFieldVisible(field.conditional, data);
+  };
 }

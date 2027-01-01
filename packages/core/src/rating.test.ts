@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  evaluateConditional,
   parseRatingNumber,
   partitionFieldsByVisibility,
   ratingScale,
@@ -309,5 +310,87 @@ describe('payloads keep the values visibility was computed on', () => {
     expect(formData?.get('detail')).toBe('Great');
     // Untouched stays blank (the plugin stores blank as null).
     expect(buildSubmitData(npsForm, { score: '' }).json?.score).toBe('');
+  });
+});
+
+/* ===== Merge-readiness round ===== */
+
+describe('legacy numeric-string bounds', () => {
+  it("still enforces bounds such as '5e0', strictest first", () => {
+    expect(ratingScale([{ type: 'max', value: '5e0' }])).toEqual({ min: 1, max: 5 });
+    expect(
+      ratingScale([
+        { type: 'max', value: '5e0' },
+        { type: 'max', value: 8 },
+        { type: 'min', value: '2e0' },
+      ])
+    ).toEqual({ min: 2, max: 5 });
+    expect(errorsFor(rating({ validation: [{ type: 'max', value: '5e0' }] }), 6)).toEqual([
+      'Rating must be a whole number between 1 and 5',
+    ]);
+    expect(ratingScale([{ type: 'max', value: 'abc' }])).toEqual({ min: 1, max: 10 });
+  });
+});
+
+describe('copied field objects', () => {
+  it('match by id or name, so copies never skip required text or file checks', () => {
+    for (const alias of ['00', 0]) {
+      const data = { score: alias };
+      const visibleCopies = partitionFieldsByVisibility(withFollowUps, data).visible.map((f) => ({
+        ...f,
+      }));
+      expect(validateFields(visibleCopies, data, withFollowUps).errors.why).toEqual([
+        'Why? is required',
+      ]);
+      expect(validateFiles(visibleCopies, data, withFollowUps).errors.proof).toEqual([
+        'Proof is required',
+      ]);
+      const noIds = withFollowUps.map(({ id: _id, ...rest }) => rest as FormField);
+      expect(
+        validateFields(
+          noIds.map((f) => ({ ...f })),
+          data,
+          noIds
+        ).errors.why
+      ).toEqual(['Why? is required']);
+    }
+    const hiddenCopies = withFollowUps.map((f) => ({ ...f }));
+    expect(validateFields(hiddenCopies, { score: '5' }, withFollowUps).errors.why).toBeUndefined();
+  });
+});
+
+describe('numeric contains', () => {
+  const containsZero = field({
+    type: 'textarea',
+    name: 'detail',
+    label: 'Detail',
+    required: true,
+    conditional: { field: 'score', operator: 'contains', value: '0' },
+  });
+
+  it('treats a number like the string multipart sends', () => {
+    const rule = { field: 'score', operator: 'contains' as const, value: '0' };
+    expect(evaluateConditional(rule, { score: 10 })).toBe(true);
+    expect(evaluateConditional(rule, { score: '10' })).toBe(true);
+    expect(evaluateConditional(rule, { score: 5 })).toBe(false);
+    for (const score of [10, '10']) {
+      expect(validateForm([npsScore, containsZero], { score }).errors.detail).toEqual([
+        'Detail is required',
+      ]);
+    }
+  });
+
+  it('keeps a completed follow-up in both JSON and multipart payloads for a numeric answer', () => {
+    const schema = { ...npsForm, fields: [npsScore, containsZero] };
+    expect(buildSubmitData(schema, { score: 10, detail: 'Great' }).json).toMatchObject({
+      score: 10,
+      detail: 'Great',
+    });
+    const { formData } = buildSubmitData(
+      { ...schema, fields: [...schema.fields, field({ type: 'file', name: 'f', label: 'F' })] },
+      { score: 10, detail: 'Great', f: new File(['x'], 'x.txt') }
+    );
+    expect(formData?.get('score')).toBe('10');
+    expect(formData?.get('detail')).toBe('Great');
   });
 });

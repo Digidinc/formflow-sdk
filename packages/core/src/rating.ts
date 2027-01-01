@@ -44,14 +44,16 @@ export function validationRuleList<T>(rules: unknown): T[] {
 type RatingRule = { type?: unknown; value?: unknown; message?: unknown };
 
 /**
- * Parse a stored rating min/max bound. Accepts a finite number or a numeric
- * string, including decimals kept by older forms (e.g. `5.5`); anything else
- * (blank, booleans, arrays) is `null` and ignored.
+ * Parse a stored rating min/max bound the way older versions read it
+ * (`Number(value)`), so any numeric string they enforced (`'5'`, `'5.5'`,
+ * `'5e0'`) is still enforced and never widened. Blank strings and non-numbers
+ * (booleans, arrays, objects) are `null` and ignored.
  */
 function parseRatingBound(value: unknown): number | null {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value === 'string' && /^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(value.trim())) {
-    return Number(value.trim());
+  if (typeof value === 'string' && value.trim() !== '') {
+    const bound = Number(value);
+    return Number.isFinite(bound) ? bound : null;
   }
   return null;
 }
