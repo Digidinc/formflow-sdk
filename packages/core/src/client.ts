@@ -85,7 +85,11 @@ export interface FormFlowClient {
   ): Promise<StepValidationSuccess>;
   /** Save a partial submission (Pro). Returns a resume token + expiry. */
   savePartial(slug: string, values: FormValues, opts?: PartialOptions): Promise<PartialSaveResult>;
-  /** Load a previously-saved partial submission by resume token (Pro). */
+  /**
+   * Load a previously-saved partial submission by resume token (Pro). Rejects
+   * with code `'not_found'` for an unknown token, and also sets
+   * `reason: 'expired'` for one that outlived the plugin's `saveResumeExpiryDays`.
+   */
   loadPartial(slug: string, resumeToken: string, opts?: { signal?: AbortSignal }): Promise<PartialResumeResult>;
 }
 

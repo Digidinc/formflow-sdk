@@ -47,6 +47,10 @@ Every method rejects with a typed `FormFlowError` on failure — branch on
 `error.code` (`'validation' | 'rate_limited' | 'network' | …`) instead of HTTP
 statuses. `error.fieldErrors` carries server validation messages keyed by field
 name; `error.retryAfter` holds the rate-limit cooldown in seconds.
+When a save-and-resume token has expired, `loadPartial` rejects with
+`code: 'not_found'` and `reason: 'expired'` (HTTP 410), so you can tell an
+expired draft from an unknown token. Only plugin releases that have the
+`saveResumeExpiryDays` option send this; older plugins never expire tokens.
 
 ```ts
 import { isFormFlowError } from '@formflowjs/core';

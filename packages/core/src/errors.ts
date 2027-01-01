@@ -37,6 +37,11 @@ export interface FormFlowErrorInit {
   step?: string;
   /** Seconds to wait before retrying — present for `code === 'rate_limited'`. */
   retryAfter?: number;
+  /**
+   * Why a `not_found` happened: `'expired'` when a save-and-resume token has
+   * expired (HTTP 410), so the saved progress is gone. Absent otherwise.
+   */
+  reason?: 'expired';
   /** The raw parsed response body, for debugging/escape hatches. */
   body?: unknown;
   /** Underlying cause (e.g. the original network error). */
@@ -53,6 +58,7 @@ export class FormFlowError extends Error {
   readonly fieldErrors?: FormErrors;
   readonly step?: string;
   readonly retryAfter?: number;
+  readonly reason?: 'expired';
   readonly body?: unknown;
 
   constructor(message: string, init: FormFlowErrorInit) {
@@ -68,6 +74,7 @@ export class FormFlowError extends Error {
     this.fieldErrors = init.fieldErrors;
     this.step = init.step;
     this.retryAfter = init.retryAfter;
+    this.reason = init.reason;
     this.body = init.body;
 
     // Restore the prototype chain for ES5 transpilation / `instanceof` safety.
@@ -172,6 +179,11 @@ export function parseApiError(
 
     case 404:
       return new FormFlowError(message, { ...base, code: 'not_found' });
+
+    // Save-and-resume: the token's draft has expired. Kept as `not_found` so the
+    // public code union is unchanged; `reason` tells the two cases apart.
+    case 410:
+      return new FormFlowError(message, { ...base, code: 'not_found', reason: 'expired' });
 
     case 413:
       return new FormFlowError(message, { ...base, code: 'payload_too_large' });

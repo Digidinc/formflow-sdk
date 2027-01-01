@@ -252,7 +252,13 @@ export interface StepValidationSuccess {
 /** Body of a successful save-and-resume save (Pro). */
 export interface PartialSaveResult {
   resumeToken: string;
-  /** ISO-8601 timestamp ~7 days out. */
+  /**
+   * ISO-8601 timestamp after which the token stops working. The plugin fixes it
+   * when the draft is started (`saveResumeExpiryDays`, default 30 days) and
+   * saves do not extend it. Loading
+   * an expired token rejects with `FormFlowError` code `'not_found'` and
+   * `reason: 'expired'`.
+   */
   expiresAt: string;
 }
 
