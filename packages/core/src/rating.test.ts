@@ -359,7 +359,9 @@ describe('copied field objects', () => {
   });
 });
 
-describe('numeric contains', () => {
+describe('contains keeps its released semantics', () => {
+  // The SDK and plugin publish independently, so `contains` must not change
+  // here: mixed versions would disagree on which follow-ups are visible.
   const containsZero = field({
     type: 'textarea',
     name: 'detail',
@@ -368,29 +370,24 @@ describe('numeric contains', () => {
     conditional: { field: 'score', operator: 'contains', value: '0' },
   });
 
-  it('treats a number like the string multipart sends', () => {
+  it('never matches a number target, and substring-matches a string', () => {
     const rule = { field: 'score', operator: 'contains' as const, value: '0' };
-    expect(evaluateConditional(rule, { score: 10 })).toBe(true);
+    expect(evaluateConditional(rule, { score: 10 })).toBe(false);
     expect(evaluateConditional(rule, { score: '10' })).toBe(true);
-    expect(evaluateConditional(rule, { score: 5 })).toBe(false);
-    for (const score of [10, '10']) {
-      expect(validateForm([npsScore, containsZero], { score }).errors.detail).toEqual([
-        'Detail is required',
-      ]);
-    }
+    expect(validateForm([npsScore, containsZero], { score: 10 }).errors.detail).toBeUndefined();
+    expect(validateForm([npsScore, containsZero], { score: '10' }).errors.detail).toEqual([
+      'Detail is required',
+    ]);
   });
 
-  it('keeps a completed follow-up in both JSON and multipart payloads for a numeric answer', () => {
+  it('payloads keep the values visibility was computed on', () => {
     const schema = { ...npsForm, fields: [npsScore, containsZero] };
-    expect(buildSubmitData(schema, { score: 10, detail: 'Great' }).json).toMatchObject({
-      score: 10,
+    // Number answer: follow-up hidden, so it is not sent.
+    expect(buildSubmitData(schema, { score: 10, detail: 'x' }).json).toEqual({ score: 10 });
+    // String answer: follow-up visible and sent.
+    expect(buildSubmitData(schema, { score: '10', detail: 'Great' }).json).toMatchObject({
+      score: '10',
       detail: 'Great',
     });
-    const { formData } = buildSubmitData(
-      { ...schema, fields: [...schema.fields, field({ type: 'file', name: 'f', label: 'F' })] },
-      { score: 10, detail: 'Great', f: new File(['x'], 'x.txt') }
-    );
-    expect(formData?.get('score')).toBe('10');
-    expect(formData?.get('detail')).toBe('Great');
   });
 });
