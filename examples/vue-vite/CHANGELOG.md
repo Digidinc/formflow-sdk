@@ -1,5 +1,11 @@
 # @formflowjs/example-vue-vite
 
+## 0.0.9
+
+### Patch Changes
+
+- @formflowjs/vue@1.2.0
+
 ## 0.0.8
 
 ### Patch Changes
