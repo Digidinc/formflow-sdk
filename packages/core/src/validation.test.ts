@@ -85,6 +85,28 @@ describe('validateFieldType — exact messages', () => {
     expect(validateFieldType('rating', 1)).toBeNull();
     expect(validateFieldType('rating', 10)).toBeNull();
   });
+  it('rating accepts 0 only when a min rule of 0 makes it an NPS scale', () => {
+    const nps = [{ type: 'min', value: 0 }];
+    expect(validateFieldType('rating', 0, nps)).toBeNull();
+    expect(validateFieldType('rating', '0', [{ type: 'min', value: '0' }])).toBeNull();
+    expect(validateFieldType('rating', 10, nps)).toBeNull();
+    expect(validateFieldType('rating', -1, nps)).toBe(
+      'Rating must be a whole number between 0 and 10'
+    );
+    expect(validateFieldType('rating', 11, nps)).toBe(
+      'Rating must be a whole number between 0 and 10'
+    );
+    expect(validateFieldType('rating', 2.5, nps)).toBe(
+      'Rating must be a whole number between 0 and 10'
+    );
+    // A blank or positive min rule keeps the default 1–10 floor.
+    expect(validateFieldType('rating', 0, [{ type: 'min', value: '' }])).toBe(
+      'Rating must be a whole number between 1 and 10'
+    );
+    expect(validateFieldType('rating', 0, [{ type: 'min', value: 3 }])).toBe(
+      'Rating must be a whole number between 1 and 10'
+    );
+  });
   it('unknown / value-less field types are accepted (null)', () => {
     expect(validateFieldType('text', 'anything')).toBeNull();
     expect(validateFieldType('hidden', 'x')).toBeNull();
@@ -308,6 +330,41 @@ describe('validateFiles', () => {
     expect(validateFiles([fileField], { doc: wrong }).errors.doc[0]).toContain(
       'type is not allowed'
     );
+  });
+});
+
+describe('validateFields — rating / NPS', () => {
+  const nps = (extra: Partial<FormField> = {}) =>
+    field({
+      type: 'rating',
+      name: 'score',
+      label: 'Score',
+      validation: [{ type: 'min', value: 0 }],
+      ...extra,
+    });
+
+  it('required does not treat 0 as missing', () => {
+    expect(validateFields([nps({ required: true })], { score: 0 })).toEqual({
+      valid: true,
+      errors: {},
+    });
+    expect(validateFields([nps({ required: true })], {}).errors.score).toEqual([
+      'Score is required',
+    ]);
+  });
+
+  it('keeps rejecting 0 on a default 1–10 rating and out-of-range values on NPS', () => {
+    expect(validateFields([nps({ validation: [] })], { score: 0 }).valid).toBe(false);
+    expect(validateFields([nps()], { score: 11 }).valid).toBe(false);
+    const stars = nps({
+      validation: [
+        { type: 'min', value: 1 },
+        { type: 'max', value: 5 },
+      ],
+    });
+    expect(validateFields([stars], { score: 0 }).valid).toBe(false);
+    expect(validateFields([stars], { score: 6 }).valid).toBe(false);
+    expect(validateFields([stars], { score: 5 }).valid).toBe(true);
   });
 });
 

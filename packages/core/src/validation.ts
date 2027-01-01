@@ -242,13 +242,32 @@ export function runValidationRule(
 }
 
 /**
+ * Lowest value a `rating` field accepts: 0 when the field has a numeric `min`
+ * rule at or below 0 (NPS), otherwise 1 (the original 1–10 scale). Matches the
+ * server's `ratingScaleFloor`.
+ */
+function ratingScaleFloor(rules: ValidationRule[]): number {
+  return rules.some(
+    (rule) =>
+      rule.type === 'min' && rule.value != null && rule.value !== '' && Number(rule.value) <= 0
+  )
+    ? 0
+    : 1;
+}
+
+/**
  * Validate a field value against built-in type-specific rules.
  *
  * @param type  - Field type
  * @param value - Value to validate
+ * @param rules - The field's validation rules (only `rating` reads them)
  * @returns Error message if validation fails, `null` otherwise
  */
-export function validateFieldType(type: string, value: unknown): string | null {
+export function validateFieldType(
+  type: string,
+  value: unknown,
+  rules: ValidationRule[] = []
+): string | null {
   switch (type) {
     case 'email': {
       // RFC 5322 simplified email regex.
@@ -352,10 +371,12 @@ export function validateFieldType(type: string, value: unknown): string | null {
     }
 
     case 'rating': {
-      // Whole-number rating / NPS score on a 1–10 scale.
+      // Whole number on a 1–10 scale. A `min` rule of 0 (or lower) opts the
+      // field into a 0–10 NPS scale; other min/max rules narrow it further.
+      const floor = ratingScaleFloor(rules);
       const n = Number(value);
-      if (!(!isNaN(n) && n >= 1 && n <= 10 && Number.isInteger(n))) {
-        return 'Rating must be a whole number between 1 and 10';
+      if (!(Number.isInteger(n) && n >= floor && n <= 10)) {
+        return `Rating must be a whole number between ${floor} and 10`;
       }
       break;
     }
@@ -508,7 +529,7 @@ export function validateFields(fields: FormField[], data: FormValues): Validatio
       }
 
       // Built-in type-specific validation.
-      const typeError = validateFieldType(field.type, value);
+      const typeError = validateFieldType(field.type, value, field.validation);
       if (typeError) {
         fieldErrors.push(typeError);
       }

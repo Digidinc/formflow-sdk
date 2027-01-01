@@ -52,7 +52,7 @@ Port VERBATIM from `/home/bardiya/Projects/strapi-forms/server/src/services/vali
 - `coerceBoolean(value): boolean` — for required `consent` (true/'true'/1/'yes'/'on' → true).
 - `isEmpty(value)` — re-export `isEmptyValue` from conditional.ts.
 - `runValidationRule(rule, value, field, data): string | null` — same switch (minLength, maxLength, min, max, pattern, minSelected, maxSelected, minDate, maxDate, minTime, maxTime, maxSize, allowedTypes, matches, custom). Use a no-op for invalid regex (no throw); drop the `strapi.log.warn`.
-- `validateFieldType(type, value): string | null` — same per-type switch (email, url, number, phone, date, time, datetime, boolean, signature, rating, address, payment; others null).
+- `validateFieldType(type, value, rules?): string | null` — same per-type switch (email, url, number, phone, date, time, datetime, boolean, signature, rating, address, payment; others null).
 - `validateFieldOptions(field, value): string | null` — choice option whitelist.
 - `validateFields(fields, data): ValidationResult` — port of `validate()`: skip layout, skip `file`, skip hidden (`isFieldVisible`), required (+consent special), skip-empty-optional, custom rules, type check, option check. Use `field.requiredMessage ?? \`${field.label} is required\``.
 - `validateFiles(fields, data): ValidationResult` — for `file` fields, read `data[name]` as `File | File[]`; skip hidden; required-when-empty; per-file `validateFile`.
