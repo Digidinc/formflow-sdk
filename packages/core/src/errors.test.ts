@@ -27,6 +27,14 @@ describe('parseApiError — both envelope shapes', () => {
     expect(err.message).toBe('Form not found');
   });
 
+  it('410 expired resume token → expired', () => {
+    const message = 'This saved progress has expired. Please start the form again.';
+    const body = { error: { status: 410, name: 'ResumeTokenExpiredError', message } };
+    const err = parseApiError(410, body);
+    expect(err.code).toBe('expired');
+    expect(err.message).toBe(message);
+  });
+
   it('400 captcha message → captcha', () => {
     const body = { data: null, error: { status: 400, name: 'BadRequestError', message: 'reCAPTCHA verification failed' } };
     expect(parseApiError(400, body).code).toBe('captcha');

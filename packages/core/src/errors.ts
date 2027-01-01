@@ -19,6 +19,7 @@ export type FormFlowErrorCode =
   | 'payment_required'
   | 'forbidden'
   | 'not_found'
+  | 'expired'
   | 'payload_too_large'
   | 'rate_limited'
   | 'server'
@@ -172,6 +173,10 @@ export function parseApiError(
 
     case 404:
       return new FormFlowError(message, { ...base, code: 'not_found' });
+
+    // Save-and-resume: the resume token matched a draft that has expired.
+    case 410:
+      return new FormFlowError(message, { ...base, code: 'expired' });
 
     case 413:
       return new FormFlowError(message, { ...base, code: 'payload_too_large' });

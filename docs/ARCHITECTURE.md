@@ -65,7 +65,7 @@ Add a Vitest parity test that imports the live fixtures and asserts results matc
 ```ts
 export type FormFlowErrorCode =
   | 'validation' | 'bad_request' | 'captcha' | 'payment_required'
-  | 'forbidden' | 'not_found' | 'payload_too_large' | 'rate_limited'
+  | 'forbidden' | 'not_found' | 'expired' | 'payload_too_large' | 'rate_limited'
   | 'server' | 'network' | 'aborted' | 'unknown';
 
 export class FormFlowError extends Error {
@@ -83,7 +83,7 @@ export function isFormFlowError(e): e is FormFlowError;
 (`{ error }` and `{ data:null, error }`):
 - 400 + `error.name==='ValidationError'` → `validation` (fieldErrors = `error.details.errors`, step = `error.details.step`).
 - 400 + BadRequest whose message matches /recaptcha|captcha|turnstile|hcaptcha/i → `captcha`, else `bad_request`.
-- 402 → `payment_required`; 403 → `forbidden`; 404 → `not_found`; 413 → `payload_too_large`;
+- 402 → `payment_required`; 403 → `forbidden`; 404 → `not_found`; 410 → `expired` (save-and-resume token expired); 413 → `payload_too_large`;
   429 → `rate_limited` (retryAfter = `Number(headers['retry-after'])`); 500 → `server`; else `unknown`.
 
 ### `serialize.ts` — build the submit payload
