@@ -41,7 +41,8 @@ react & vue depend on core via `workspace:*`. core has ZERO runtime deps.
 Already implemented (DO NOT rewrite, import from these):
 - `types.ts` — all schema/value/result types.
 - `constants.ts` — control field names, captcha field names, field-type groups, `DEFAULT_API_PREFIX = '/api/formflow'`, helpers (`isLayoutField`, `isChoiceField`, …).
-- `conditional.ts` — `isEmptyValue`, `evaluateConditional`, `isFieldVisible` (verbatim port).
+- `conditional.ts` — `isEmptyValue`, `evaluateConditional`, `isFieldVisible` (verbatim port; equals/not_equals on a rating source compare parsed whole numbers).
+- `rating.ts` — `parseRatingNumber`, `ratingScale` (1–10 default, NPS 0–10 via a `min` rule of 0), shared by validation, conditional logic and payload building (an unanswered rating is sent as `null`).
 - `file-rules.ts` — `getFileInfo`, `isFile`, `isFileTypeAllowed`, `validateFile`.
 
 To implement:

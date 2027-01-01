@@ -21,6 +21,7 @@ import {
 import { partitionFieldsByVisibility } from './conditional';
 import { isLayoutField } from './constants';
 import { isFile } from './file-rules';
+import { ratingPayloadValue } from './rating';
 
 /** Extra fields the caller can fold into the submit payload. */
 export interface BuildSubmitDataExtras {
@@ -90,8 +91,9 @@ export function buildSubmitData(
     for (const field of includedFields) {
       const value = values[field.name];
       if (value === undefined) continue;
-      // JSON keeps arrays as arrays; values pass through as-is.
-      json[field.name] = value;
+      // JSON keeps arrays as arrays; values pass through as-is, except that a
+      // rating is sent as its number (or null when unanswered).
+      json[field.name] = field.type === 'rating' ? ratingPayloadValue(value) : value;
     }
     if (honeypotEntry) json[honeypotEntry.name] = honeypotEntry.value;
     for (const [key, token] of captchaEntries) json[key] = token;
@@ -118,7 +120,9 @@ export function buildSubmitData(
     }
 
     // Non-file values: arrays → repeated keys; scalars → String().
-    if (Array.isArray(value)) {
+    if (field.type === 'rating') {
+      formData.append(field.name, toPart(ratingPayloadValue(value)));
+    } else if (Array.isArray(value)) {
       for (const item of value) formData.append(field.name, toPart(item));
     } else {
       formData.append(field.name, toPart(value));

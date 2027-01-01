@@ -2,4 +2,11 @@
 '@formflowjs/core': patch
 ---
 
-Client-side validation now accepts 0 on a rating field whose scale includes it (a "Minimum Value" rule of 0, as the FormFlow plugin uses for NPS 0–10), matching the server. Rating fields without a min rule keep the 1–10 scale, out-of-range and non-whole values are still rejected, and `required` treats 0 as an answer. `validateFieldType` takes an optional third `rules` argument.
+Rating / NPS fields, matching the FormFlow plugin:
+
+- Client-side validation accepts 0 when the field's scale includes it (a "Minimum Value" rule of 0, as the plugin's NPS preset uses). Rating fields without rules keep the 1–10 scale; min/max rules narrow it; out-of-range and non-whole values are rejected with one "between min and max" message.
+- Rating values and min/max bounds are parsed strictly: only whole numbers and integer strings count, so `false`, `[null]` and `''` are never a 0 score.
+- `required` treats 0 as an answer. An unanswered rating is sent (and saved for resume) as `null`, so it is never stored as 0.
+- Conditional equals/not_equals on a rating source compare numbers, so `'0'`, `'00'` and `0` all match a rule on 0.
+- `validation: null` and null rule entries no longer break validation.
+- New exports: `ratingScale(rules)` (to render the right range) and `parseRatingNumber(value)`. `validateFieldType` takes an optional third `rules` argument.

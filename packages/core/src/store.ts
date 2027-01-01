@@ -36,6 +36,7 @@ import {
   createFormFlowClient,
   type FormFlowClient,
 } from './client';
+import { ratingPayloadValue } from './rating';
 
 /** When client-side validation runs against a field. */
 export type ValidateOn = 'change' | 'blur' | 'submit';
@@ -558,7 +559,15 @@ export function createFormStore(
   }
 
   async function savePartial(): Promise<PartialSaveResult> {
-    const result = await client.savePartial(schema.slug, state.values, {
+    // An unanswered rating is saved as null (not '' that older servers stored
+    // as 0), so it resumes as missing.
+    const values: FormValues = { ...state.values };
+    for (const field of schema.fields) {
+      if (field.type === 'rating' && values[field.name] !== undefined) {
+        values[field.name] = ratingPayloadValue(values[field.name]);
+      }
+    }
+    const result = await client.savePartial(schema.slug, values, {
       resumeToken: state.resumeToken ?? undefined,
     });
     setState({ resumeToken: result.resumeToken });

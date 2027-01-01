@@ -25,6 +25,7 @@ import {
 } from './conditional';
 import { isLayoutField } from './constants';
 import { isFile, validateFile, type FileLike } from './file-rules';
+import { parseRatingNumber, ratingScale, validationRuleList } from './rating';
 
 /**
  * Re-export the shared "empty" predicate under the name the server validation
@@ -242,20 +243,6 @@ export function runValidationRule(
 }
 
 /**
- * Lowest value a `rating` field accepts: 0 when the field has a numeric `min`
- * rule at or below 0 (NPS), otherwise 1 (the original 1–10 scale). Matches the
- * server's `ratingScaleFloor`.
- */
-function ratingScaleFloor(rules: ValidationRule[]): number {
-  return rules.some(
-    (rule) =>
-      rule.type === 'min' && rule.value != null && rule.value !== '' && Number(rule.value) <= 0
-  )
-    ? 0
-    : 1;
-}
-
-/**
  * Validate a field value against built-in type-specific rules.
  *
  * @param type  - Field type
@@ -266,7 +253,7 @@ function ratingScaleFloor(rules: ValidationRule[]): number {
 export function validateFieldType(
   type: string,
   value: unknown,
-  rules: ValidationRule[] = []
+  rules?: unknown
 ): string | null {
   switch (type) {
     case 'email': {
@@ -371,12 +358,12 @@ export function validateFieldType(
     }
 
     case 'rating': {
-      // Whole number on a 1–10 scale. A `min` rule of 0 (or lower) opts the
-      // field into a 0–10 NPS scale; other min/max rules narrow it further.
-      const floor = ratingScaleFloor(rules);
-      const n = Number(value);
-      if (!(Number.isInteger(n) && n >= floor && n <= 10)) {
-        return `Rating must be a whole number between ${floor} and 10`;
+      // Whole number on the field's scale: 1–10 by default, 0–10 for NPS (min
+      // rule of 0), narrowed by min/max rules. See ratingScale().
+      const scale = ratingScale(rules);
+      const n = parseRatingNumber(value);
+      if (n === null || n < scale.min || n > scale.max) {
+        return `Rating must be a whole number between ${scale.min} and ${scale.max}`;
       }
       break;
     }
@@ -520,8 +507,10 @@ export function validateFields(fields: FormField[], data: FormValues): Validatio
 
     // Only run further validation if we have a non-empty value.
     if (!isEmptyValue(value)) {
-      // Custom validation rules.
-      for (const rule of field.validation || []) {
+      // Custom validation rules. A rating's min/max rules define its scale,
+      // which the type check below enforces with parsed bounds.
+      for (const rule of validationRuleList<ValidationRule>(field.validation)) {
+        if (field.type === 'rating' && (rule.type === 'min' || rule.type === 'max')) continue;
         const error = runValidationRule(rule, value, field, data);
         if (error) {
           fieldErrors.push(error);
@@ -604,7 +593,7 @@ export function validateFiles(fields: FormField[], data: FormValues): Validation
 
     // Validate each file against the field's size/type rules.
     for (const file of fileList) {
-      fieldErrors.push(...validateFile(file, field.validation || []));
+      fieldErrors.push(...validateFile(file, validationRuleList(field.validation)));
     }
 
     if (fieldErrors.length > 0) {

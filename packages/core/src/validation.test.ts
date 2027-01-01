@@ -99,12 +99,12 @@ describe('validateFieldType — exact messages', () => {
     expect(validateFieldType('rating', 2.5, nps)).toBe(
       'Rating must be a whole number between 0 and 10'
     );
-    // A blank or positive min rule keeps the default 1–10 floor.
+    // A blank min rule keeps the default 1–10 scale; a positive one narrows it.
     expect(validateFieldType('rating', 0, [{ type: 'min', value: '' }])).toBe(
       'Rating must be a whole number between 1 and 10'
     );
     expect(validateFieldType('rating', 0, [{ type: 'min', value: 3 }])).toBe(
-      'Rating must be a whole number between 1 and 10'
+      'Rating must be a whole number between 3 and 10'
     );
   });
   it('unknown / value-less field types are accepted (null)', () => {

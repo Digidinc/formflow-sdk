@@ -2,6 +2,7 @@
 
 import type { ConditionalRule } from './types';
 import { isLayoutField } from './constants';
+import { conditionalComparable } from './rating';
 
 /**
  * Determine whether a value counts as "empty" for conditional/required checks.
@@ -27,16 +28,23 @@ export function isEmptyValue(value: unknown): boolean {
  */
 export function evaluateConditional(
   conditional: ConditionalRule,
-  data: Record<string, unknown>
+  data: Record<string, unknown>,
+  sourceType?: string
 ): boolean {
   const target = data[conditional.field];
 
   switch (conditional.operator) {
     case 'equals':
-      return String(target ?? '') === String(conditional.value ?? '');
+      return (
+        conditionalComparable(target, sourceType) ===
+        conditionalComparable(conditional.value, sourceType)
+      );
 
     case 'not_equals':
-      return String(target ?? '') !== String(conditional.value ?? '');
+      return (
+        conditionalComparable(target, sourceType) !==
+        conditionalComparable(conditional.value, sourceType)
+      );
 
     case 'contains': {
       const needle = String(conditional.value ?? '');
@@ -131,7 +139,7 @@ export function partitionFieldsByVisibility<
       sourceIndex !== undefined &&
       !isLayoutField(fields[sourceIndex].type ?? '') &&
       resolveVisibility(sourceIndex) &&
-      evaluateConditional(conditional, data);
+      evaluateConditional(conditional, data, fields[sourceIndex].type);
     visibility[index] = isVisible ? 'visible' : 'hidden';
     return isVisible;
   };
