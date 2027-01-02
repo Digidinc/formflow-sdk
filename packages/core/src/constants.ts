@@ -3,7 +3,7 @@
  * plugin's content-API exactly.
  */
 
-import type { CaptchaProvider, FieldTypeName } from './types';
+import type { CaptchaProvider, FieldTypeName, FormField } from './types';
 
 /** Default content-API mount prefix (plugin id `formflow` mounted under `/api`). */
 export const DEFAULT_API_PREFIX = '/api/formflow';
@@ -73,6 +73,46 @@ export const VALUELESS_OPERATORS = ['is_empty', 'is_not_empty'] as const;
 /** True when the field type renders layout/content only and carries no value. */
 export function isLayoutField(type: string): boolean {
   return (LAYOUT_FIELD_TYPES as readonly string[]).includes(type);
+}
+
+export const HEADING_LEVELS = ['h1', 'h2', 'h3', 'h4'] as const;
+
+/** What a layout block displays. `text` is plain text: render it as text, never as HTML. */
+export type LayoutContent =
+  | { type: 'heading'; level: (typeof HEADING_LEVELS)[number]; text: string }
+  | { type: 'paragraph'; text: string }
+  | { type: 'divider' };
+
+/**
+ * Read a layout block's display content, or `null` for an input field. Matches
+ * the builder preview: a heading shows its label at `attributes.level` (h2 when
+ * missing or not h1-h4, so it is always safe as a tag name), and a paragraph
+ * shows `attributes.content`, falling back to its label (as with plugin
+ * versions that did not send `attributes`).
+ */
+/** Strings only: an object label or content from a hand-edited schema becomes `''`. */
+const asText = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+export function getLayoutContent(
+  field: Pick<FormField, 'type' | 'label' | 'attributes'>
+): LayoutContent | null {
+  if (field.type === 'heading') {
+    const level = field.attributes?.level;
+    return {
+      type: 'heading',
+      level: level && (HEADING_LEVELS as readonly string[]).includes(level) ? level : 'h2',
+      text: asText(field.label),
+    };
+  }
+  if (field.type === 'paragraph') {
+    const content = field.attributes?.content;
+    return {
+      type: 'paragraph',
+      text: asText(content) || asText(field.label),
+    };
+  }
+  if (field.type === 'divider') return { type: 'divider' };
+  return null;
 }
 
 /** True when the field type is a choice field (select / radio / checkbox). */

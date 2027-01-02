@@ -36,6 +36,7 @@ export { FormFlow } from './FormFlow';
 export { FormFlowField } from './FormFlowField';
 export { FormFlowStep, type FormFlowStepSlot } from './FormFlowStep';
 export { FormFlowHoneypot } from './FormFlowHoneypot';
+export { FormFlowLayoutBlock } from './FormFlowLayoutBlock';
 
 /* ---- composables ---- */
 export {

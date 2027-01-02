@@ -50,6 +50,7 @@ export {
   type StepButtonProps,
 } from './FormFlowStep';
 export { FormFlowHoneypot, type FormFlowHoneypotProps } from './FormFlowHoneypot';
+export { FormFlowLayoutBlock, type FormFlowLayoutBlockProps } from './FormFlowLayoutBlock';
 
 /* ---- re-export the core surface for one-import ergonomics ---- */
 export * from '@formflowjs/core';

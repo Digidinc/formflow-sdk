@@ -95,6 +95,22 @@ store.setCaptchaToken('recaptcha', token);
 const { ok, result, error } = await store.submit();
 ```
 
+### Layout blocks
+
+`store.getVisibleFields()` and `store.getStepFields()` return inputs only. Pass
+`{ includeLayout: true }` to also get the visible heading, paragraph and divider
+blocks in their place (step order, own conditional rule). Read what a block
+shows with `getLayoutContent(field)`: `{ type: 'heading', level, text }`,
+`{ type: 'paragraph', text }` or `{ type: 'divider' }`. `level` is always
+`h1`–`h4` and `text` is plain text: render it as text, never as HTML. Blocks are
+never validated or submitted.
+
+```ts
+for (const field of store.getStepFields(undefined, { includeLayout: true })) {
+  const block = getLayoutContent(field); // null for an input
+}
+```
+
 State snapshot (`store.getState()`) exposes `values`, `errors`, `touched`,
 `dirty`, `visibleFieldNames`, `currentStep`/`stepCount`, `status`,
 `isSubmitting`, `submitError`, `result`, `uploadProgress`, and `resumeToken`.

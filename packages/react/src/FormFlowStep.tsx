@@ -27,6 +27,8 @@ export interface FormFlowStepApi {
   total: number;
   /** The current step's visible fields. */
   fields: FormField[];
+  /** `fields` plus the step's visible layout blocks (see `<FormFlowLayoutBlock>`). */
+  fieldsWithLayout: FormField[];
   isFirst: boolean;
   isLast: boolean;
   /** Button props that validate + advance (`type=button`, disabled while validating). */
@@ -60,6 +62,7 @@ export function FormFlowStep(props: FormFlowStepProps): ReactNode {
   const { render, children } = props;
   const {
     stepFields,
+    stepFieldsWithLayout,
     currentStep,
     stepCount,
     isFirstStep,
@@ -113,6 +116,7 @@ export function FormFlowStep(props: FormFlowStepProps): ReactNode {
     index: currentStep,
     total: stepCount,
     fields: stepFields,
+    fieldsWithLayout: stepFieldsWithLayout,
     isFirst: isFirstStep,
     isLast: isLastStep,
     getNextProps,

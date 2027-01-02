@@ -29,6 +29,7 @@ import {
   FormFlow,
   FormFlowField,
   FormFlowHoneypot,
+  FormFlowLayoutBlock,
   useFormFlow,
 } from './index';
 import { freeFieldsForm, field } from './__fixtures__/forms';
@@ -250,5 +251,85 @@ describe('@formflowjs/vue', () => {
     });
     expect(() => render(Bare)).toThrow(/FormFlow/);
     spy.mockRestore();
+  });
+});
+
+describe('@formflowjs/vue layout blocks', () => {
+  const schema: FormSchema = {
+    ...freeFieldsForm,
+    fields: [
+      field({ type: 'heading', name: 'intro', label: 'Your details', order: -1, attributes: { level: 'h3' } }),
+      ...freeFieldsForm.fields,
+      field({
+        type: 'paragraph',
+        name: 'note',
+        label: 'Paragraph',
+        order: 50,
+        attributes: { content: '<script>alert(1)</script> plain' },
+      }),
+      field({
+        type: 'divider',
+        name: 'rule',
+        label: 'Divider',
+        order: 51,
+        conditional: { field: 'full_name', operator: 'equals', value: 'Ada' },
+      }),
+    ],
+  };
+
+  const LayoutForm = defineComponent({
+    setup() {
+      const f = useFormFlow();
+      return () =>
+        h('div', [
+          h('span', { 'data-testid': 'inputs' }, f.fields.value.map((x) => x.name).join(',')),
+          ...f.fieldsWithLayout.value.map((x) =>
+            ['heading', 'paragraph', 'divider'].includes(x.type)
+              ? h(FormFlowLayoutBlock, { key: x.name, field: x, class: 'block' })
+              : h('span', { key: x.name, 'data-field': x.name })
+          ),
+          h('button', { onClick: () => f.setFieldValue('full_name', 'Ada') }, 'ada'),
+        ]);
+    },
+  });
+
+  it('renders blocks as text, in order, following visibility', async () => {
+    const client = { submit: vi.fn() } as unknown as FormFlowClient;
+    const Root = defineComponent({
+      setup: () => () =>
+        h(FormFlow, { form: schema, options: { client } }, { default: () => h(LayoutForm) }),
+    });
+    const { container, getByText, getByTestId } = render(Root);
+
+    const heading = container.querySelector('h3.block');
+    expect(heading?.textContent).toBe('Your details');
+    expect(container.querySelector('p.block')?.textContent).toBe('<script>alert(1)</script> plain');
+    expect(container.querySelector('script')).toBeNull();
+    expect(container.querySelector('hr')).toBeNull();
+    expect(getByTestId('inputs').textContent).not.toMatch(/intro|note|rule/);
+
+    await fireEvent.click(getByText('ada'));
+    expect(container.querySelector('hr.block')).not.toBeNull();
+    const order = Array.from(container.querySelectorAll('h3, p, hr, [data-field]')).map(
+      (el) => el.getAttribute('data-field') ?? el.tagName
+    );
+    expect(order[0]).toBe('H3');
+    expect(order.slice(-2)).toEqual(['P', 'HR']);
+  });
+
+  it('renders object labels and content as empty text, not as element props', () => {
+    const obj = { evil: 1 } as unknown as string;
+    const { container } = render(
+      defineComponent({
+        setup: () => () =>
+          h('div', [
+            h(FormFlowLayoutBlock, { field: field({ type: 'heading', name: 'h', label: obj }) }),
+            h(FormFlowLayoutBlock, {
+              field: field({ type: 'paragraph', name: 'p', label: 'Fallback', attributes: { content: obj } }),
+            }),
+          ]),
+      })
+    );
+    expect(container.innerHTML).toBe('<div><h2></h2><p>Fallback</p></div>');
   });
 });

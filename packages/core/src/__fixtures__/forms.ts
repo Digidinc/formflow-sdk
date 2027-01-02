@@ -210,3 +210,46 @@ export const fileForm: FormSchema = {
     spam: { honeypot: true, honeypotFieldName: '_gotcha' },
   },
 };
+
+/**
+ * A wizard with layout blocks as the current plugin serves them: a heading with
+ * its level, a paragraph with content, a divider, and a heading shown only when
+ * `plan` is `pro`. Step 2 lists the paragraph before the email input.
+ */
+export const layoutForm: FormSchema = {
+  title: 'Layout',
+  slug: 'layout-form',
+  fields: [
+    field({ type: 'heading', name: 'h_intro', label: 'About you', id: 'f_h', order: 0, attributes: { level: 'h3' } }),
+    field({ type: 'text', name: 'plan', label: 'Plan', id: 'f_plan', order: 1 }),
+    field({
+      type: 'heading',
+      name: 'h_pro',
+      label: 'Pro details',
+      id: 'f_h_pro',
+      order: 2,
+      conditional: { field: 'plan', operator: 'equals', value: 'pro' },
+    }),
+    field({ type: 'divider', name: 'd', label: 'Divider', id: 'f_d', order: 3 }),
+    field({ type: 'email', name: 'email', label: 'Email', id: 'f_email', required: true, order: 4 }),
+    field({
+      type: 'paragraph',
+      name: 'p_note',
+      label: 'Paragraph',
+      id: 'f_p',
+      order: 5,
+      attributes: { content: 'We never share your email.' },
+    }),
+  ],
+  settings: {
+    submitButtonText: 'Send',
+    showResetButton: false,
+    resetButtonText: 'Reset',
+    layout: 'multi-step',
+    steps: [
+      { id: 's1', title: 'One', fields: ['f_h', 'f_plan', 'f_h_pro', 'f_d'] },
+      { id: 's2', title: 'Two', fields: ['f_p', 'f_email'] },
+    ],
+    spam: { honeypot: false },
+  },
+};

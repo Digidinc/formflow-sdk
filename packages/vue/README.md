@@ -30,6 +30,7 @@ everything from `@formflowjs/vue`.
 | `<FormFlowField>`  | the full `useFormFlowField()` surface                                      |
 | `<FormFlowStep>`   | `{ index, total, fields, isFirst, isLast, nextProps, prevProps, submitProps, getNextProps(), getPrevProps(), getSubmitProps() }` |
 | `<FormFlowHoneypot>` | renders the hidden spam-trap input declared by the schema (or nothing)   |
+| `<FormFlowLayoutBlock :field="f">` | renders a heading / paragraph / divider from `fieldsWithLayout` as `<h1>`–`<h4>`, `<p>` or `<hr>`; content is plain text (never HTML) |
 
 `<FormFlow>` is the provider: it creates the store and `provide()`s context for
 every descendant composable/component.
@@ -39,7 +40,7 @@ every descendant composable/component.
 ```ts
 const f = useFormFlow();          // inside <FormFlow>, OR useFormFlow({ form, baseUrl, ... }) standalone
 // refs:    f.state, f.values, f.errors, f.isSubmitting, f.status, f.result,
-//          f.fields, f.stepFields, f.currentStep, f.stepCount, f.isFirstStep, f.isLastStep
+//          f.fields, f.stepFields, f.fieldsWithLayout, f.stepFieldsWithLayout, f.currentStep, f.stepCount, f.isFirstStep, f.isLastStep
 // methods: f.setFieldValue, f.setValues, f.submit, f.reset,
 //          f.nextStep, f.prevStep, f.goToStep, f.setCaptchaToken,
 //          f.savePartial, f.loadPartial

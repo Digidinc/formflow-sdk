@@ -84,6 +84,12 @@ export interface FormStoreOptions {
   onSubmitError?(error: FormFlowError): void;
 }
 
+/** Options for {@link FormFlowStore.getVisibleFields} / `getStepFields`. */
+export interface FieldListOptions {
+  /** Also return visible layout blocks (heading, paragraph, divider). Default `false`. */
+  includeLayout?: boolean;
+}
+
 /** The store surface the adapters consume. */
 export interface FormFlowStore {
   readonly schema: FormSchema;
@@ -91,8 +97,14 @@ export interface FormFlowStore {
   subscribe(listener: () => void): () => void;
   // schema helpers
   getField(name: string): FormField | undefined;
-  getVisibleFields(): FormField[];
-  getStepFields(stepIndex?: number): FormField[];
+  /**
+   * Currently-visible fields, sorted by `order`. Layout blocks (heading,
+   * paragraph, divider) are left out unless `includeLayout` is set; then they
+   * keep their place and their own conditional rule.
+   */
+  getVisibleFields(options?: FieldListOptions): FormField[];
+  /** A step's visible fields in step order. Same `includeLayout` option. */
+  getStepFields(stepIndex?: number, options?: FieldListOptions): FormField[];
   // value mutations
   setFieldValue(name: string, value: unknown): void;
   setValues(values: FormValues): void;
@@ -175,6 +187,24 @@ export function createFormStore(
   // ---- captcha tokens (kept outside `state`; folded into the submit body) ----
   const captchaTokens: CaptchaTokens = {};
 
+  // ---- layout blocks carry no value: their names never enter values, touched,
+  // dirty, errors or draft payloads (unless an input shares the name) ----
+  const inputNames = new Set(
+    schema.fields.filter((f) => !isLayoutField(f.type)).map((f) => f.name)
+  );
+  const layoutNames = new Set(
+    schema.fields
+      .filter((f) => isLayoutField(f.type) && !inputNames.has(f.name))
+      .map((f) => f.name)
+  );
+  function withoutLayoutKeys(values: FormValues | undefined): FormValues {
+    const clean: FormValues = {};
+    for (const [key, value] of Object.entries(values ?? {})) {
+      if (!layoutNames.has(key)) clean[key] = value;
+    }
+    return clean;
+  }
+
   // ---- initial values: schema defaults overlaid with caller-provided values ----
   function buildInitialValues(seed?: FormValues): FormValues {
     const values: FormValues = {};
@@ -182,7 +212,7 @@ export function createFormStore(
       if (isLayoutField(field.type)) continue;
       values[field.name] = defaultValueFor(field);
     }
-    return { ...values, ...(seed ?? {}) };
+    return { ...values, ...withoutLayoutKeys(seed) };
   }
 
   // ---- subscribers ----
@@ -234,29 +264,42 @@ export function createFormStore(
     return schema.fields.find((f) => f.name === name);
   }
 
-  function getVisibleFields(): FormField[] {
+  /**
+   * Visibility test for the field lists. Inputs use `visibleFieldNames`; layout
+   * blocks are only shown when asked for, by their own conditional rule.
+   */
+  function visibilityFilter(options?: FieldListOptions): (field: FormField) => boolean {
     const visible = new Set(state.visibleFieldNames);
-    return schema.fields
-      .filter((f) => !isLayoutField(f.type) && visible.has(f.name))
-      .sort((a, b) => a.order - b.order);
+    const layout = options?.includeLayout
+      ? new Set(partitionFieldsByVisibility(schema.fields, state.values).visible)
+      : undefined;
+    return (field) =>
+      isLayoutField(field.type) ? (layout?.has(field) ?? false) : visible.has(field.name);
+  }
+
+  function getVisibleFields(options?: FieldListOptions): FormField[] {
+    return schema.fields.filter(visibilityFilter(options)).sort((a, b) => a.order - b.order);
   }
 
   /**
    * Resolve a step's fields. `step.fields` stores field IDs, so map them back to
-   * the schema fields (preserving the step's order), drop layout fields, and
-   * keep only currently-visible ones. For a single-layout form, every visible
-   * field is "the step".
+   * the schema fields (preserving the step's order) and keep only currently-
+   * visible ones (layout blocks only with `includeLayout`). For a single-layout
+   * form, every visible field is "the step".
    */
-  function getStepFields(stepIndex: number = state.currentStep): FormField[] {
-    if (!isMultiStep) return getVisibleFields();
+  function getStepFields(
+    stepIndex: number = state.currentStep,
+    options?: FieldListOptions
+  ): FormField[] {
+    if (!isMultiStep) return getVisibleFields(options);
     const step = steps[stepIndex];
     if (!step) return [];
-    const visible = new Set(state.visibleFieldNames);
+    const isShown = visibilityFilter(options);
     const byId = new Map(schema.fields.map((f) => [f.id, f] as const));
     const fields: FormField[] = [];
     for (const id of step.fields) {
       const field = byId.get(id);
-      if (field && !isLayoutField(field.type) && visible.has(field.name)) {
+      if (field && isShown(field)) {
         fields.push(field);
       }
     }
@@ -285,6 +328,7 @@ export function createFormStore(
   }
 
   function setFieldValue(name: string, value: unknown): void {
+    if (layoutNames.has(name)) return;
     const nextValues = { ...state.values, [name]: value };
     const nextDirty = { ...state.dirty, [name]: true };
 
@@ -302,7 +346,8 @@ export function createFormStore(
     }
   }
 
-  function setValues(values: FormValues): void {
+  function setValues(input: FormValues): void {
+    const values = withoutLayoutKeys(input);
     const nextValues = { ...state.values, ...values };
     const nextDirty = { ...state.dirty };
     for (const key of Object.keys(values)) nextDirty[key] = true;
@@ -311,6 +356,7 @@ export function createFormStore(
   }
 
   function setFieldTouched(name: string, touched = true): void {
+    if (layoutNames.has(name)) return;
     setState({ touched: { ...state.touched, [name]: touched } });
     if (touched) trackStartOnce();
     // Validate on blur when configured (or re-validate an errored field).
@@ -321,6 +367,7 @@ export function createFormStore(
   }
 
   function setFieldError(name: string, errors: string[] | null): void {
+    if (layoutNames.has(name)) return;
     const nextErrors = { ...state.errors };
     if (errors && errors.length > 0) {
       nextErrors[name] = errors;
@@ -558,7 +605,7 @@ export function createFormStore(
   }
 
   async function savePartial(): Promise<PartialSaveResult> {
-    const result = await client.savePartial(schema.slug, state.values, {
+    const result = await client.savePartial(schema.slug, withoutLayoutKeys(state.values), {
       resumeToken: state.resumeToken ?? undefined,
     });
     setState({ resumeToken: result.resumeToken });
@@ -567,7 +614,7 @@ export function createFormStore(
 
   async function loadPartial(resumeToken: string): Promise<PartialResumeResult> {
     const result = await client.loadPartial(schema.slug, resumeToken);
-    const nextValues = { ...state.values, ...result.data };
+    const nextValues = { ...state.values, ...withoutLayoutKeys(result.data) };
     applyValueChange(nextValues, { resumeToken });
     return result;
   }
