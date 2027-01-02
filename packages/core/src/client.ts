@@ -22,7 +22,12 @@ import type {
 } from './types';
 import { DEFAULT_API_PREFIX } from './constants';
 import { FormFlowError, parseApiError } from './errors';
-import { buildSubmitData, type BuildSubmitDataExtras, type SubmitData } from './serialize';
+import {
+  buildStepValidationBody,
+  buildSubmitData,
+  type BuildSubmitDataExtras,
+  type SubmitData,
+} from './serialize';
 
 /** Options for {@link createFormFlowClient}. */
 export interface FormFlowClientOptions {
@@ -76,12 +81,18 @@ export interface FormFlowClient {
   trackStart?(slug: string, opts?: { signal?: AbortSignal }): Promise<void>;
   /** Submit a form. Returns the success body (honeypot fake-success included). */
   submit(slug: string, payload: SubmitPayload, opts?: SubmitOptions): Promise<SubmitSuccess>;
-  /** Validate a single step (POSTs the submit endpoint with `_step`). */
+  /**
+   * Validate a single step (POSTs the submit endpoint with `_step`). With
+   * `opts.schema` the JSON body holds exactly the fields and values the final
+   * submit sends (same visible fields, text for multipart forms, checkbox
+   * arrays kept, a provided file as `{ name, size, type }`, never its bytes).
+   * Without it, a flat JSON body of `values` is sent, as before.
+   */
   validateStep(
     slug: string,
     values: FormValues,
     stepIndicator: string | number,
-    opts?: SubmitOptions
+    opts?: SubmitOptions & { schema?: FormSchema }
   ): Promise<StepValidationSuccess>;
   /** Save a partial submission (Pro). Returns a resume token + expiry. */
   savePartial(slug: string, values: FormValues, opts?: PartialOptions): Promise<PartialSaveResult>;
@@ -228,6 +239,17 @@ export function createFormFlowClient(opts: FormFlowClientOptions): FormFlowClien
     },
 
     async validateStep(slug, values, stepIndicator, stepOpts = {}) {
+      if (stepOpts.schema) {
+        // The same fields and values as the final submit, as JSON (see
+        // buildStepValidationBody): arrays keep their shape, files are
+        // represented but never uploaded.
+        return jsonRequest<StepValidationSuccess>(`${formUrl(slug)}/submit`, {
+          method: 'POST',
+          body: JSON.stringify(buildStepValidationBody(stepOpts.schema, values, stepIndicator)),
+          signal: stepOpts.signal,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       // Validate-only mode: POST the submit endpoint with `_step`. No schema is
       // required here because the server resolves the step's fields itself; we
       // build a minimal flat JSON body of the provided values + `_step`.
