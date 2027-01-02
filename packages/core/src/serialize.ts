@@ -24,6 +24,7 @@ import { partitionFieldsByVisibility } from './conditional';
 import { isLayoutField } from './constants';
 import { isFile } from './file-rules';
 import { fieldFormula } from './formula';
+import { isChargingPaymentField, PAYMENT_KEY_FIELD } from './payment';
 
 /** Extra fields the caller can fold into the submit payload. */
 export interface BuildSubmitDataExtras {
@@ -35,6 +36,8 @@ export interface BuildSubmitDataExtras {
   stepIndicator?: string | number;
   /** Resume token → updates an existing save-and-resume draft. */
   resumeToken?: string;
+  /** Idempotency key of a card payment attempt (charging payment field). */
+  paymentKey?: string;
 }
 
 /** The serialized payload, ready to hand to the client. */
@@ -157,14 +160,17 @@ export function buildSubmitData(
   values: FormValues,
   extras: BuildSubmitDataExtras = {}
 ): SubmitData {
-  const { honeypotValue, captchaTokens, stepIndicator, resumeToken } = extras;
+  const { honeypotValue, captchaTokens, stepIndicator, resumeToken, paymentKey } = extras;
 
   // The set of fields whose values are eligible for the payload: visible,
   // non-layout, evaluated on the values as the server will read them. The
   // format is fixed by the schema (see `sendsMultipart`).
   const isMultipart = sendsMultipart(schema);
   const { visible } = partitionFieldsByVisibility(schema.fields, valuesAsSent(schema, values));
-  const includedFields = visible.filter((field) => !isLayoutField(field.type));
+  // A charging payment field has no value to send (the plugin sets it).
+  const includedFields = visible.filter(
+    (field) => !isLayoutField(field.type) && !isChargingPaymentField(field)
+  );
 
   // Control fields (honeypot/captcha/step/resume) appended after values.
   const honeypotEntry = resolveHoneypot(schema, honeypotValue);
@@ -183,6 +189,7 @@ export function buildSubmitData(
     for (const [key, token] of captchaEntries) json[key] = token;
     if (stepIndicator !== undefined) json[STEP_INDICATOR_FIELD] = stepIndicator;
     if (resumeToken !== undefined) json[RESUME_TOKEN_FIELD] = resumeToken;
+    if (paymentKey !== undefined) json[PAYMENT_KEY_FIELD] = paymentKey;
     return { isMultipart: false, json };
   }
 
@@ -225,6 +232,7 @@ export function buildSubmitData(
   for (const [key, token] of captchaEntries) formData.append(key, token);
   if (stepIndicator !== undefined) formData.append(STEP_INDICATOR_FIELD, String(stepIndicator));
   if (resumeToken !== undefined) formData.append(RESUME_TOKEN_FIELD, resumeToken);
+  if (paymentKey !== undefined) formData.append(PAYMENT_KEY_FIELD, paymentKey);
 
   return { isMultipart: true, formData };
 }

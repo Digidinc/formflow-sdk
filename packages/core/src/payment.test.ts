@@ -1,0 +1,320 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from 'vitest';
+import { createFormStore } from './store';
+import { buildSubmitData } from './serialize';
+import { FormFlowError } from './errors';
+import { validateForm } from './validation';
+import type { FormFlowClient } from './client';
+import type { FormSchema, SubmitSuccess } from './types';
+import {
+  formatMinorAmount,
+  isChargingPaymentField,
+  mountPaymentElement,
+  paymentAmount,
+  PAYMENT_KEY_FIELD,
+  toMinorUnits,
+  type PaymentElementHandle,
+} from './payment';
+
+/** A scripted Stripe.js: `confirm` results are returned in order. */
+function mockStripe(script: {
+  submitError?: string;
+  confirm?: Array<{ error?: { message: string }; paymentIntent?: { status: string } }>;
+} = {}) {
+  const element = { mount: vi.fn(), on: vi.fn(), destroy: vi.fn() };
+  const elements = {
+    create: vi.fn(() => element),
+    update: vi.fn(),
+    submit: vi.fn(async () => (script.submitError ? { error: { message: script.submitError } } : {})),
+  };
+  const stripe = {
+    elements: vi.fn(() => elements),
+    confirmPayment: vi.fn(
+      async () => script.confirm?.shift() ?? { paymentIntent: { status: 'succeeded' } }
+    ),
+  };
+  const loadStripe = vi.fn(async () => stripe);
+  const loader = vi.fn(async () => ({ loadStripe }));
+  return { loader, loadStripe, stripe, elements, element };
+}
+
+const paymentForm: FormSchema = {
+  title: 'Donate',
+  slug: 'donate',
+  fields: [
+    { id: 'q', type: 'number', name: 'qty', label: 'Qty', required: true, order: 0, validation: [] },
+    {
+      id: 't',
+      type: 'calculated',
+      name: 'total',
+      label: 'Total',
+      required: false,
+      order: 1,
+      validation: [],
+      attributes: { formula: 'qty * 12.5' },
+    },
+    {
+      id: 'p',
+      type: 'payment',
+      name: 'pay',
+      label: 'Pay',
+      required: true,
+      order: 2,
+      validation: [],
+      attributes: { currency: 'usd', amountField: 'total', description: 'Donation' },
+    },
+  ],
+  settings: {
+    submitButtonText: 'Pay',
+    showResetButton: false,
+    resetButtonText: 'Reset',
+    layout: 'single',
+    payment: { provider: 'stripe', publishableKey: 'pk_test_sdk' },
+    spam: { honeypot: false },
+  },
+};
+
+const success = (status = 'pending'): SubmitSuccess =>
+  ({
+    success: true,
+    message: 'Thanks',
+    redirectUrl: null,
+    payment: { provider: 'stripe', clientSecret: 'pi_1_secret_x', amount: 2500, currency: 'usd', status },
+  }) as SubmitSuccess;
+
+function mockClient(submit: FormFlowClient['submit']): FormFlowClient {
+  return {
+    getForm: vi.fn(),
+    submit: vi.fn(submit),
+    validateStep: vi.fn(),
+    savePartial: vi.fn(),
+    loadPartial: vi.fn(),
+  } as unknown as FormFlowClient;
+}
+
+async function payingStore(
+  script: Parameters<typeof mockStripe>[0] = {},
+  submit: FormFlowClient['submit'] = async () => success()
+) {
+  const stripe = mockStripe(script);
+  const client = mockClient(submit);
+  const store = createFormStore(paymentForm, { client });
+  const handle = await mountPaymentElement(document.createElement('div'), {
+    stripe: stripe.loader,
+    publishableKey: 'pk_test_sdk',
+    currency: 'usd',
+    amount: 2500,
+  });
+  store.attachPayment('pay', handle);
+  store.setFieldValue('qty', 2);
+  return { store, client, stripe, handle };
+}
+
+const submitCalls = (client: FormFlowClient) =>
+  (client.submit as unknown as ReturnType<typeof vi.fn>).mock.calls;
+
+describe('payment helpers (parity with the plugin)', () => {
+  it('tells charging fields from the legacy capture-only field', () => {
+    expect(isChargingPaymentField(paymentForm.fields[2])).toBe(true);
+    expect(isChargingPaymentField({ ...paymentForm.fields[2], attributes: undefined })).toBe(false);
+    expect(
+      isChargingPaymentField({ ...paymentForm.fields[2], attributes: { amount: '' as never } })
+    ).toBe(false);
+  });
+
+  it('converts to minor units like the server', () => {
+    expect(toMinorUnits(25, 'usd')).toBe(2500);
+    expect(toMinorUnits(0.1 + 0.2, 'usd')).toBe(30);
+    expect(toMinorUnits(1500, 'jpy')).toBe(1500);
+    expect(toMinorUnits(1.2345, 'kwd')).toBe(1230);
+    expect(toMinorUnits(0, 'usd')).toBeNull();
+    expect(toMinorUnits('25', 'usd')).toBeNull();
+    expect(formatMinorAmount(2500, 'usd')).toBe('25.00 USD');
+  });
+
+  it('previews the amount from the live formula value', () => {
+    const store = createFormStore(paymentForm, { client: mockClient(async () => success()) });
+    const field = store.getField('pay');
+    expect(paymentAmount(field, store.getState().values)).toBeNull();
+    store.setFieldValue('qty', 2);
+    expect(paymentAmount(field, store.getState().values)).toBe(2500);
+  });
+
+  it('needs no visitor value, and sends the key but never a payment value', () => {
+    expect(validateForm(paymentForm.fields, { qty: 2, total: 25 }).valid).toBe(true);
+    const data = buildSubmitData(
+      paymentForm,
+      { qty: 2, total: 25, pay: 'pi_forged' },
+      { paymentKey: 'k' }
+    );
+    expect(data.json).toEqual({ qty: 2, total: 25, [PAYMENT_KEY_FIELD]: 'k' });
+  });
+});
+
+describe('mountPaymentElement', () => {
+  it('loads Stripe.js lazily and mounts a card Payment Element in deferred mode', async () => {
+    const stripe = mockStripe();
+    const el = document.createElement('div');
+    expect(stripe.loader).not.toHaveBeenCalled();
+    const handle = await mountPaymentElement(el, {
+      stripe: stripe.loader,
+      publishableKey: 'pk_test_sdk',
+      currency: 'usd',
+      amount: 2500,
+    });
+    expect(stripe.loadStripe).toHaveBeenCalledWith('pk_test_sdk');
+    expect(stripe.stripe.elements).toHaveBeenCalledWith({
+      mode: 'payment',
+      amount: 2500,
+      currency: 'usd',
+      paymentMethodTypes: ['card'],
+    });
+    expect(stripe.elements.create).toHaveBeenCalledWith('payment');
+    expect(stripe.element.mount).toHaveBeenCalledWith(el);
+    handle.setAmount(3750);
+    expect(stripe.elements.update).toHaveBeenCalledWith({ amount: 3750 });
+    handle.setAmount(null);
+    expect(stripe.elements.update).toHaveBeenCalledTimes(1);
+    handle.destroy();
+    expect(stripe.element.destroy).toHaveBeenCalled();
+  });
+
+  it('accepts a CommonJS-style module and reports a wrong loader', async () => {
+    const stripe = mockStripe();
+    await mountPaymentElement(document.createElement('div'), {
+      stripe: async () => ({ default: { loadStripe: stripe.loadStripe } }),
+      publishableKey: 'pk',
+      currency: 'usd',
+      amount: 1,
+    });
+    await expect(
+      mountPaymentElement(document.createElement('div'), {
+        stripe: async () => ({}),
+        publishableKey: 'pk',
+        currency: 'usd',
+        amount: 1,
+      })
+    ).rejects.toThrow(/@stripe\/stripe-js/);
+  });
+});
+
+describe('store.submit with a card payment', () => {
+  it('checks the card, submits with a key, then confirms the PaymentIntent', async () => {
+    const { store, client, stripe } = await payingStore();
+    const result = await store.submit();
+    expect(result.ok).toBe(true);
+    expect(stripe.elements.submit).toHaveBeenCalledTimes(1);
+    expect(submitCalls(client)[0][1].paymentKey).toMatch(/^[A-Za-z0-9_-]{16,}$/);
+    expect(stripe.stripe.confirmPayment).toHaveBeenCalledWith(
+      expect.objectContaining({ clientSecret: 'pi_1_secret_x', redirect: 'if_required' })
+    );
+    expect(store.getState().status).toBe('success');
+    expect(store.getState().payment).toEqual({ status: 'succeeded', error: null });
+  });
+
+  it('completes after 3-D Secure (confirmPayment resolves once the bank approves)', async () => {
+    const { store } = await payingStore({ confirm: [{ paymentIntent: { status: 'succeeded' } }] });
+    expect((await store.submit()).ok).toBe(true);
+  });
+
+  it('keeps the stored submission after a decline and retries only the payment', async () => {
+    const { store, client, stripe } = await payingStore({
+      confirm: [{ error: { message: 'Your card was declined.' } }],
+    });
+    const first = await store.submit();
+    expect(first.ok).toBe(false);
+    expect(first.error).toBeInstanceOf(FormFlowError);
+    expect(first.error?.code).toBe('payment_failed');
+    expect(store.getState().errors.pay).toEqual(['Your card was declined.']);
+    expect(store.getState().payment).toEqual({ status: 'failed', error: 'Your card was declined.' });
+
+    const second = await store.submit();
+    expect(second.ok).toBe(true);
+    expect(client.submit).toHaveBeenCalledTimes(1);
+    expect(stripe.elements.submit).toHaveBeenCalledTimes(2);
+    expect(stripe.stripe.confirmPayment).toHaveBeenCalledTimes(2);
+    expect(store.getState().errors.pay).toBeUndefined();
+  });
+
+  it('reports a failed 3-D Secure check as a payment failure', async () => {
+    const { store } = await payingStore({
+      confirm: [{ error: { message: 'We are unable to authenticate your payment method.' } }],
+    });
+    const result = await store.submit();
+    expect(result.error?.code).toBe('payment_failed');
+    expect(result.error?.message).toMatch(/authenticate/);
+  });
+
+  it('stops before the network when the card details are incomplete', async () => {
+    const { store, client } = await payingStore({ submitError: 'Your card number is incomplete.' });
+    const result = await store.submit();
+    expect(result.ok).toBe(false);
+    expect(client.submit).not.toHaveBeenCalled();
+    expect(store.getState().errors.pay).toEqual(['Your card number is incomplete.']);
+  });
+
+  it('reuses the key when a submit is retried after a lost response', async () => {
+    let calls = 0;
+    const { store, client } = await payingStore({}, async () => {
+      calls += 1;
+      if (calls === 1) throw new FormFlowError('offline', { code: 'network', status: 0 });
+      return success();
+    });
+    expect((await store.submit()).ok).toBe(false);
+    expect((await store.submit()).ok).toBe(true);
+    const keys = submitCalls(client).map((c) => c[1].paymentKey);
+    expect(keys[0]).toBe(keys[1]);
+    store.reset();
+    store.setFieldValue('qty', 2);
+    await store.submit();
+    expect(submitCalls(client)[2][1].paymentKey).not.toBe(keys[0]);
+  });
+
+  it('does not confirm again when the server says the attempt is already paid', async () => {
+    const { store, stripe } = await payingStore({}, async () => success('paid'));
+    expect((await store.submit()).ok).toBe(true);
+    expect(stripe.stripe.confirmPayment).not.toHaveBeenCalled();
+  });
+
+  it('refuses to submit without a mounted Payment Element', async () => {
+    const client = mockClient(async () => success());
+    const store = createFormStore(paymentForm, { client });
+    store.setFieldValue('qty', 2);
+    const result = await store.submit();
+    expect(result.error?.message).toMatch(/not ready/);
+    expect(client.submit).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the plugin has no Stripe connection (no publishable key)', async () => {
+    const schema = { ...paymentForm, settings: { ...paymentForm.settings, payment: undefined } };
+    const client = mockClient(async () => success());
+    const store = createFormStore(schema, { client });
+    store.attachPayment('pay', {
+      prepare: vi.fn(),
+      confirm: vi.fn(),
+    } as unknown as PaymentElementHandle);
+    store.setFieldValue('qty', 2);
+    const result = await store.submit();
+    expect(result.error?.message).toMatch(/not available/);
+    expect(client.submit).not.toHaveBeenCalled();
+  });
+
+  it('keeps the legacy capture-only field working with an older plugin', async () => {
+    const legacy: FormSchema = {
+      ...paymentForm,
+      fields: [
+        { id: 'p', type: 'payment', name: 'pay', label: 'Pay', required: true, order: 0, validation: [] },
+      ],
+      settings: { ...paymentForm.settings, payment: undefined },
+    };
+    const client = mockClient(async () => ({ success: true, message: 'ok', redirectUrl: null }));
+    const store = createFormStore(legacy, { client });
+    expect((await store.submit()).ok).toBe(false);
+    expect(store.getState().errors.pay?.[0]).toMatch(/required/);
+    store.setFieldValue('pay', 'pi_123');
+    expect((await store.submit()).ok).toBe(true);
+    const payload = submitCalls(client)[0][1];
+    expect(payload.paymentKey).toBeUndefined();
+    expect(payload.values.pay).toBe('pi_123');
+  });
+});

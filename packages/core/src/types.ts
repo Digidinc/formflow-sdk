@@ -162,6 +162,14 @@ export interface FormField {
     formula?: string;
     /** Address field: `true` when its map (pin + coordinates) is on. */
     map?: boolean;
+    /** Charging payment field (plugin 1.11.0+): ISO currency, lowercase. */
+    currency?: string;
+    /** Charging payment field: fixed amount in major units. */
+    amount?: number;
+    /** Charging payment field: calculated field whose value is the amount. */
+    amountField?: string;
+    /** Charging payment field: the payment's description in Stripe. */
+    description?: string;
   };
 }
 
@@ -207,7 +215,15 @@ export interface FormSettings {
   customCss?: string;
   /** Present only when the form has an address field with the map on. */
   map?: PublicMapConfig;
+  /** Present only when the form has a charging payment field and Stripe is connected. */
+  payment?: PublicPaymentConfig;
   spam: PublicSpamConfig;
+}
+
+/** The public part of the plugin's Stripe connection. Never a secret key. */
+export interface PublicPaymentConfig {
+  provider: 'stripe';
+  publishableKey: string;
 }
 
 /** Map settings of a form with an address map (plugin config `map`). */
@@ -266,6 +282,33 @@ export interface SubmitSuccess {
   success: true;
   message: string;
   redirectUrl: string | null;
+  /**
+   * Present when the stored submission awaits a card payment (plugin 1.11.0+).
+   * The store confirms it with the Payment Element; the plugin marks it paid
+   * when Stripe's webhook says so.
+   */
+  payment?: SubmitPayment;
+}
+
+/** Stored payment status, as Stripe last reported it. */
+export type PaymentStatus =
+  | 'pending'
+  | 'processing'
+  | 'paid'
+  | 'failed'
+  | 'canceled'
+  | 'refunded'
+  | 'partially_refunded';
+
+/** The PaymentIntent of a submission, as the submit response returns it. */
+export interface SubmitPayment {
+  provider: 'stripe';
+  /** Lets Stripe.js confirm this one PaymentIntent; not a secret key. */
+  clientSecret: string;
+  /** Minor units, computed by the server. */
+  amount: number;
+  currency: string;
+  status: PaymentStatus;
 }
 
 /** Body of a successful per-step validate-only call (`{ data: ... }` unwrapped). */

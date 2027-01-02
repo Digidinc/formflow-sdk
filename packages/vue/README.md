@@ -31,6 +31,7 @@ everything from `@formflowjs/vue`.
 | `<FormFlowStep>`   | `{ index, total, fields, isFirst, isLast, nextProps, prevProps, submitProps, getNextProps(), getPrevProps(), getSubmitProps() }` |
 | `<FormFlowHoneypot>` | renders the hidden spam-trap input declared by the schema (or nothing)   |
 | `<FormFlowLayoutBlock :field="f">` | renders a heading / paragraph / divider from `fieldsWithLayout` as `<h1>`–`<h4>`, `<p>` or `<hr>`; content is plain text (never HTML) |
+| `<FormFlowPaymentElement name="pay" :stripe="loadStripe">` | Stripe's Payment Element for a charging payment field (`isChargingPaymentField(field)`, plugin 1.11.0+); `submit()` checks the card, submits and confirms the payment (see [Card payments](#card-payments)) |
 | `<FormFlowAddressMap name="where" :leaflet="loadLeaflet">` | the map of an address field with the map on (`hasAddressMap(field)`): **Show map**, then a Leaflet map to place or drag a pin, plus **Find on map** / **Remove pin**; the pin is stored as `lat`/`lng` in the value (see [Address map](#address-map)) |
 
 `<FormFlow>` is the provider: it creates the store and `provide()`s context for
@@ -209,6 +210,16 @@ For an address field with the map on (`hasAddressMap(field)`, Pro), install `lea
 ```
 
 Nothing loads until the visitor clicks **Show map** or **Find on map**. Then your loader runs and tiles come from `settings.map.tileUrl`; apps without a map build without Leaflet. A pin turns the value into `{ address, lat, lng }`, and `inputProps` keep editing only the text. **Find on map** asks the plugin once per click, and the plugin geocodes on the server. Props: `tileUrl`, `attribution`, `height`, and `labels` (see `DEFAULT_ADDRESS_MAP_LABELS`). The same details as the [React docs](../react/README.md#address-map) apply.
+
+## Card payments
+
+For a payment field with an amount and currency (`isChargingPaymentField(field)`, Pro, plugin 1.11.0+), install `@stripe/stripe-js` in your app (the SDK never imports it), define `const loadStripe = () => import('@stripe/stripe-js')`, and render the Payment Element where the field goes:
+
+```vue
+<FormFlowPaymentElement v-if="isChargingPaymentField(field)" :name="field.name" :stripe="loadStripe" />
+```
+
+`submit()` checks the card, submits the form (the plugin computes the amount and stores the submission as awaiting payment) and confirms the payment, with 3-D Secure in Stripe's modal. `state.payment` and `state.errors[name]` carry the outcome; after a decline the next `submit()` only retries the payment. Props: `appearance`, `locale`, `returnUrl`; the `change` event forwards the element's change event. The same details as the [React docs](../react/README.md#card-payments) apply.
 
 ## Captcha
 

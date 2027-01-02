@@ -36,6 +36,12 @@ import {
 } from './validation';
 import { FormFlowError, isFormFlowError } from './errors';
 import {
+  isChargingPaymentField,
+  newPaymentKey,
+  paymentAmount,
+  type PaymentController,
+} from './payment';
+import {
   createFormFlowClient,
   type FormFlowClient,
 } from './client';
@@ -66,6 +72,18 @@ export interface FormFlowState {
   /** 0..100 during a multipart upload; `null` otherwise. */
   uploadProgress: number | null;
   resumeToken: string | null;
+  /**
+   * The card payment of the last submit (charging payment field), or null.
+   * `failed` after a decline: the submission is stored, and the next
+   * `submit()` retries the payment with the card details now entered.
+   */
+  payment: PaymentState | null;
+}
+
+export interface PaymentState {
+  status: 'confirming' | 'succeeded' | 'processing' | 'failed';
+  /** Stripe's message for a declined or failed payment. */
+  error: string | null;
 }
 
 /** Options for {@link createFormStore}. */
@@ -130,6 +148,11 @@ export interface FormFlowStore {
   loadPartial(resumeToken: string): Promise<PartialResumeResult>;
   /** Look up an address for this form's address map (see `client.geocode`). */
   geocode(query: string): Promise<GeocodeResult[]>;
+  /**
+   * Connect the mounted Payment Element of a charging payment field (the
+   * adapters' `FormFlowPaymentElement` does this); `null` disconnects it.
+   */
+  attachPayment(name: string, controller: PaymentController | null): void;
 }
 
 /* ------------------------------------------------------------------ *
@@ -266,6 +289,7 @@ export function createFormStore(
       result: null,
       uploadProgress: null,
       resumeToken: null,
+      payment: null,
     };
   }
 
@@ -412,6 +436,8 @@ export function createFormStore(
   }
 
   function reset(values?: FormValues): void {
+    paymentKey = null;
+    pendingPayment = null;
     for (const key of Object.keys(captchaTokens)) {
       delete captchaTokens[key as CaptchaProvider];
     }
@@ -556,6 +582,26 @@ export function createFormStore(
       : undefined;
   }
 
+  /* ---------------- card payment (see ./payment) ---------------- */
+
+  const paymentControllers = new Map<string, PaymentController>();
+  /** Idempotency key of the current attempt; a retry after a lost response reuses it. */
+  let paymentKey: string | null = null;
+  /** A stored submission whose payment is not confirmed yet (e.g. a declined card). */
+  let pendingPayment: { result: SubmitSuccess; field: string } | null = null;
+
+  function attachPayment(name: string, controller: PaymentController | null): void {
+    if (controller) paymentControllers.set(name, controller);
+    else paymentControllers.delete(name);
+  }
+
+  const paymentFailure = (field: string, message: string) =>
+    new FormFlowError(message, {
+      code: 'payment_failed',
+      status: 0,
+      fieldErrors: { [field]: [message] },
+    });
+
   async function submit(): Promise<{
     ok: boolean;
     result?: SubmitSuccess;
@@ -583,19 +629,69 @@ export function createFormStore(
       uploadProgress: null,
     });
 
+    const field = pendingPayment
+      ? getField(pendingPayment.field)
+      : schema.fields.find(
+          (f) => isChargingPaymentField(f) && state.visibleFieldNames.includes(f.name)
+        );
+    const controller = field ? paymentControllers.get(field.name) : undefined;
     try {
-      const result = await client.submit(
-        schema.slug,
-        {
-          schema,
-          values: state.values,
-          honeypotValue: honeypotValueFor(),
-          captchaTokens: { ...captchaTokens },
-        },
-        {
-          onUploadProgress: (pct) => setState({ uploadProgress: pct }),
+      // Check the card first (before anything is stored), as Stripe requires.
+      let prepared = false;
+      const prepare = async () => {
+        if (!field) return;
+        if (!schema.settings.payment || !controller) {
+          throw paymentFailure(
+            field.name,
+            schema.settings.payment
+              ? 'The card form is not ready yet.'
+              : 'Card payments are not available for this form.'
+          );
         }
-      );
+        const problem = await controller.prepare();
+        if (problem) throw paymentFailure(field.name, problem);
+        prepared = true;
+      };
+      if (field && (pendingPayment || paymentAmount(field, state.values) !== null)) await prepare();
+
+      let result: SubmitSuccess;
+      if (pendingPayment) {
+        // Already stored: only the payment is retried.
+        result = pendingPayment.result;
+      } else {
+        if (field) paymentKey ??= newPaymentKey();
+        result = await client.submit(
+          schema.slug,
+          {
+            schema,
+            values: state.values,
+            honeypotValue: honeypotValueFor(),
+            captchaTokens: { ...captchaTokens },
+            ...(field && paymentKey ? { paymentKey } : {}),
+          },
+          {
+            onUploadProgress: (pct) => setState({ uploadProgress: pct }),
+          }
+        );
+      }
+
+      const payment = result.payment;
+      if (payment && field && payment.status !== 'paid' && payment.status !== 'processing') {
+        pendingPayment = { result, field: field.name };
+        if (!prepared) await prepare();
+        const { [field.name]: _previous, ...errors } = state.errors;
+        setState({ payment: { status: 'confirming', error: null }, errors });
+        const outcome = await controller!.confirm(payment.clientSecret);
+        if ('error' in outcome) throw paymentFailure(field.name, outcome.error);
+        setState({ payment: { status: outcome.status, error: null } });
+      } else if (payment) {
+        // A retry of an attempt that was already paid.
+        setState({
+          payment: { status: payment.status === 'paid' ? 'succeeded' : 'processing', error: null },
+        });
+      }
+      pendingPayment = null;
+      paymentKey = null;
 
       setState({
         status: 'success',
@@ -615,9 +711,9 @@ export function createFormStore(
             { code: 'unknown', status: 0, cause: err }
           );
 
-      // Merge server validation errors into the field error map.
+      // Merge server validation and payment errors into the field error map.
       const mergedErrors =
-        error.code === 'validation'
+        error.code === 'validation' || error.code === 'payment_failed'
           ? { ...state.errors, ...(error.fieldErrors ?? {}) }
           : state.errors;
 
@@ -627,6 +723,9 @@ export function createFormStore(
         submitError: error,
         errors: mergedErrors,
         uploadProgress: null,
+        ...(error.code === 'payment_failed' && pendingPayment
+          ? { payment: { status: 'failed' as const, error: error.message } }
+          : {}),
       });
       options.onSubmitError?.(error);
       return { ok: false, error };
@@ -692,5 +791,6 @@ export function createFormStore(
     savePartial,
     loadPartial,
     geocode,
+    attachPayment,
   };
 }

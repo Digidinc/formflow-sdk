@@ -21,6 +21,7 @@ npm i @formflowjs/react @formflowjs/core
 | `<FormFlowStep render={…}>` | Multi-step controller: `{ index, total, fields, fieldsWithLayout, isFirst, isLast, getNextProps(), getPrevProps(), getSubmitProps() }`. |
 | `<FormFlowLayoutBlock field={f} />` | Renders a heading, paragraph or divider from `fieldsWithLayout` as `<h1>`–`<h4>`, `<p>` or `<hr>`. Content is plain text (never HTML); input fields render nothing. |
 | `<FormFlowAddressMap name="where" leaflet={() => import('leaflet')} />` | The map of an address field with the map on (`hasAddressMap(field)`): a **Show map** button, then a Leaflet map where the visitor places or drags a pin, plus **Find on map** (when `settings.map.geocoding`) and **Remove pin**. The pin is stored in the value as `lat`/`lng`; keep your own text input for the address. See [Address map](#address-map). |
+| `<FormFlowPaymentElement name="pay" stripe={() => import('@stripe/stripe-js')} />` | Stripe's Payment Element for a charging payment field (`isChargingPaymentField(field)`, plugin 1.11.0+). `submit()` then checks the card, submits, and confirms the payment (3-D Secure in Stripe's modal). See [Card payments](#card-payments). |
 | `<FormFlowHoneypot />` | Renders the schema's honeypot input (visually hidden, `aria-hidden`, `tabindex=-1`, autocomplete off). |
 
 ### `FormFlowField` prop getters
@@ -304,6 +305,29 @@ const loadLeaflet = () => import('leaflet'); // your bundler splits Leaflet into
 - **Find on map** sends one request to the plugin per click (`POST /forms/:slug/geocode`, the address in the body), and the plugin does the geocoding on the server. There is no autocomplete. A structured value is searched by its address parts only (`address`, or `street`, `city`, `postalCode`, `country` and similar). An answer that arrives after the text changed, or after a newer search, is ignored. Misses and the plugin's rate limits show up as a short `role="status"` message.
 - **Options.** `tileUrl`, `attribution` and `height` override the defaults. `labels` translates the button and status texts (see `DEFAULT_ADDRESS_MAP_LABELS`). Extra props go on the wrapper `<div data-formflow-address-map>`.
 - **Keyboard and screen readers.** Placing a pin takes a pointer. The text address and **Find on map** work from the keyboard, and the text stays the main answer.
+
+## Card payments
+
+A payment field with an amount and currency (`isChargingPaymentField(field)`, Pro, plugin 1.11.0+) charges a card through the form owner's Stripe account. The schema then carries `settings.payment.publishableKey` (never a secret key). Render the Payment Element where the field goes:
+
+```bash
+npm i @stripe/stripe-js   # only for apps that take payments; the SDK itself never imports it
+```
+
+```tsx
+import { FormFlowPaymentElement, isChargingPaymentField } from '@formflowjs/react';
+
+const loadStripe = () => import('@stripe/stripe-js'); // loads Stripe.js only when needed
+
+{isChargingPaymentField(field) && <FormFlowPaymentElement name={field.name} stripe={loadStripe} />}
+```
+
+- **Flow.** `submit()` checks the card details first (nothing is sent if they are incomplete), then submits the form with an idempotency key. The plugin computes the amount, stores the submission as awaiting payment and returns the PaymentIntent, which the store confirms with Stripe. 3-D Secure opens in Stripe's modal. The plugin marks the submission paid or failed from Stripe's webhook.
+- **Outcome.** `state.payment` is `{ status: 'confirming' | 'succeeded' | 'processing' | 'failed', error }`. A decline or failed 3-D Secure sets `submitError.code === 'payment_failed'` and puts Stripe's message in `state.errors[name]`. The submission is already stored, so the next `submit()` only retries the payment, with the card now entered. A submit retried after a network error reuses its key, so it never creates a second payment.
+- **Amount.** Stripe loads once there is an amount (for a calculated amount, once its inputs give one). `paymentAmount(field, values)` and `formatMinorAmount(amount, currency)` show the live amount; the server recomputes it and charges its own result.
+- **Options.** `appearance` and `locale` are passed to Stripe Elements; `onChange` receives the element's change event (e.g. `complete`). `returnUrl` is only used if a bank insists on a full-page redirect. Extra props go on the wrapper `<div data-formflow-payment>`.
+- **Cards only** (including card wallets). Card details go from the browser to Stripe; neither your app nor FormFlow sees them. If you set a Content Security Policy, allow `https://js.stripe.com` for scripts and frames and `https://hooks.stripe.com` for frames.
+- **Older plugins** send no `settings.payment`: the component renders nothing and a payment field keeps the older capture-only behaviour (your app sends a `pi_…` id).
 
 ## Captcha & honeypot
 
