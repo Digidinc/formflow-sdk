@@ -257,8 +257,11 @@ export function validateFieldType(
 ): string | null {
   switch (type) {
     case 'email': {
-      // RFC 5322 simplified email regex.
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      // Accepts exactly what /^[^\s@]+@[^\s@]+\.[^\s@]+$/ did, in linear time:
+      // the domain's first character is free, then [^\s@.]* runs to the first
+      // later dot, so no input can backtrack. Same pattern as the plugin's
+      // server/src/utils/email.ts.
+      const emailRegex = /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/;
       if (typeof value === 'string' && !emailRegex.test(value)) {
         return 'Invalid email address';
       }
