@@ -85,6 +85,42 @@ export function valuesAsSent(schema: FormSchema, values: FormValues): FormValues
   return text;
 }
 
+/** What step validation sends for a provided file: present, never the bytes. */
+const filePlaceholder = (value: unknown): unknown => {
+  const meta = (file: File) => ({ name: file.name, size: file.size, type: file.type });
+  if (Array.isArray(value)) {
+    const files = value.filter((f) => isFile(f)) as File[];
+    return files.length > 0 ? files.map(meta) : undefined;
+  }
+  return isFile(value) ? meta(value as File) : undefined;
+};
+
+/**
+ * The JSON body for server step validation (`_step`). It holds exactly the
+ * fields and values the final submit sends, as the server will read them: the
+ * same visible fields (hidden ones are left out), text for a multipart form.
+ * It stays JSON so a checkbox keeps its array shape (a released plugin only
+ * restores multipart arrays on the full submit). A provided file is sent as
+ * `{ name, size, type }`, so "is empty" rules see it as present while no file
+ * is ever uploaded on a step.
+ */
+export function buildStepValidationBody(
+  schema: FormSchema,
+  values: FormValues,
+  stepIndicator: string | number
+): Record<string, unknown> {
+  const sent = valuesAsSent(schema, values);
+  const { visible } = partitionFieldsByVisibility(schema.fields, sent);
+  const json: Record<string, unknown> = {};
+  for (const field of visible) {
+    if (isLayoutField(field.type)) continue;
+    const value = field.type === 'file' ? filePlaceholder(sent[field.name]) : sent[field.name];
+    if (value !== undefined) json[field.name] = value;
+  }
+  json[STEP_INDICATOR_FIELD] = stepIndicator;
+  return json;
+}
+
 /**
  * Build the submit payload for a form.
  *

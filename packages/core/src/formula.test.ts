@@ -331,10 +331,41 @@ describe('store: calculated fields', () => {
     expect(store.getState().visibleFieldNames).not.toContain('receipt');
   });
 
-  it('serializes server step validation exactly like the final submit', async () => {
-    const schema: FormSchema = {
+  describe('server step validation sends the final-submit values as JSON', () => {
+    const wizard = (step1: FormField[], extra: FormField[] = []): FormSchema => ({
       ...orderForm,
-      fields: [
+      fields: [...step1, ...extra, field({ id: 'f_doc', type: 'file', name: 'doc', label: 'Doc' })],
+      settings: {
+        ...orderForm.settings,
+        layout: 'multi-step',
+        steps: [
+          { id: 's1', title: 'One', fields: step1.map((f) => f.id) },
+          { id: 's2', title: 'Two', fields: ['f_doc', ...extra.map((f) => f.id)] },
+        ],
+      },
+    });
+    const run = async (schema: FormSchema, initialValues: Record<string, unknown>, file?: string) => {
+      const bodies: Array<Record<string, unknown>> = [];
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify({ data: { valid: true, step: 's1', errors: {} } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      });
+      const store = createFormStore(schema, {
+        client: createFormFlowClient({ baseUrl: 'http://cms.test', fetch: fetchMock as never }),
+        serverStepValidation: true,
+        initialValues,
+      });
+      if (file) store.setFieldValue(file, new File(['hello'], 'a.txt', { type: 'text/plain' }));
+      expect(await store.nextStep()).toBe(true);
+      expect(fetchMock.mock.calls[0][1].headers).toMatchObject({ 'Content-Type': 'application/json' });
+      return { store, body: bodies[0] };
+    };
+
+    it('uses the text the final multipart submit sends (the receipt number is revealed)', async () => {
+      const schema = wizard([
         field({ id: 'f_x1', type: 'number', name: 'x1', label: 'x1' }),
         field({
           id: 'f_receipt_no',
@@ -344,42 +375,72 @@ describe('store: calculated fields', () => {
           required: true,
           conditional: { field: 'x1', operator: 'contains', value: '1' },
         }),
-        field({ id: 'f_doc', type: 'file', name: 'doc', label: 'Doc' }),
-      ],
-      settings: {
-        ...orderForm.settings,
-        layout: 'multi-step',
-        steps: [
-          { id: 's1', title: 'One', fields: ['f_x1', 'f_receipt_no'] },
-          { id: 's2', title: 'Two', fields: ['f_doc'] },
+      ]);
+      const { store, body } = await run(schema, { x1: 12, receipt_no: 'R-1' });
+      expect(body).toEqual({ x1: '12', receipt_no: 'R-1', _step: 's1' });
+      expect(store.getState().visibleFieldNames).toContain('receipt_no');
+    });
+
+    it('sends a provided file as present (no bytes), so a hidden "reason" stays hidden', async () => {
+      const schema: FormSchema = {
+        ...orderForm,
+        fields: [
+          field({ id: 'f_att', type: 'file', name: 'attachment', label: 'Attachment' }),
+          field({
+            id: 'f_reason',
+            type: 'text',
+            name: 'reason',
+            label: 'Why no attachment?',
+            required: true,
+            conditional: { field: 'attachment', operator: 'is_empty' },
+          }),
+          field({ id: 'f_note', type: 'text', name: 'note', label: 'Note' }),
         ],
-      },
-    };
-    const requests: Array<{ url: string; body: unknown }> = [];
-    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
-      requests.push({ url, body: init.body });
-      return new Response(JSON.stringify({ data: { valid: true, step: 's1', errors: {} } }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
+        settings: {
+          ...orderForm.settings,
+          layout: 'multi-step',
+          steps: [
+            { id: 's1', title: 'One', fields: ['f_att', 'f_reason'] },
+            { id: 's2', title: 'Two', fields: ['f_note'] },
+          ],
+        },
+      };
+      const { store, body } = await run(schema, { reason: 'stale text' }, 'attachment');
+      expect(body).toEqual({
+        attachment: { name: 'a.txt', size: 5, type: 'text/plain' },
+        note: '',
+        _step: 's1',
       });
+      expect(store.getState().visibleFieldNames).not.toContain('reason');
     });
-    const realClient = createFormFlowClient({ baseUrl: 'http://cms.test', fetch: fetchMock as never });
-    const store = createFormStore(schema, {
-      client: realClient,
-      serverStepValidation: true,
-      initialValues: { x1: 12, receipt_no: 'R-1' },
+
+    it('keeps a single checkbox selection as an array and leaves hidden fields out', async () => {
+      const schema = wizard([
+        field({
+          id: 'f_topics',
+          type: 'checkbox',
+          name: 'topics',
+          label: 'Topics',
+          options: [
+            { label: 'A', value: 'a' },
+            { label: 'AB', value: 'ab' },
+          ],
+        }),
+        field({
+          id: 'f_detail',
+          type: 'text',
+          name: 'detail',
+          label: 'Detail',
+          required: true,
+          conditional: { field: 'topics', operator: 'contains', value: 'a' },
+        }),
+      ]);
+      // 'ab' does not contain the option 'a' (exact membership), but as a
+      // scalar string it would: the array shape keeps the server in line.
+      const { store, body } = await run(schema, { topics: ['ab'], detail: 'hidden value' });
+      expect(body).toEqual({ topics: ['ab'], _step: 's1' });
+      expect(store.getState().visibleFieldNames).not.toContain('detail');
     });
-    store.setFieldValue('doc', new File(['x'], 'a.txt', { type: 'text/plain' }));
-    expect(await store.nextStep()).toBe(true);
-    const body = requests[0].body as FormData;
-    // Multipart, like the final submit: x1 is '12' (so the server reveals the
-    // receipt number, as the SDK does), the receipt number is sent, no file.
-    expect(body).toBeInstanceOf(FormData);
-    expect(body.get('x1')).toBe('12');
-    expect(body.get('receipt_no')).toBe('R-1');
-    expect(body.get('_step')).toBe('s1');
-    expect(body.get('doc')).toBeNull();
-    expect(store.getState().visibleFieldNames).toContain('receipt_no');
   });
 
   it('changes nothing for schemas without formulas (older plugins)', () => {

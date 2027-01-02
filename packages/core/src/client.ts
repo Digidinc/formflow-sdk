@@ -22,7 +22,12 @@ import type {
 } from './types';
 import { DEFAULT_API_PREFIX } from './constants';
 import { FormFlowError, parseApiError } from './errors';
-import { buildSubmitData, type BuildSubmitDataExtras, type SubmitData } from './serialize';
+import {
+  buildStepValidationBody,
+  buildSubmitData,
+  type BuildSubmitDataExtras,
+  type SubmitData,
+} from './serialize';
 
 /** Options for {@link createFormFlowClient}. */
 export interface FormFlowClientOptions {
@@ -78,9 +83,10 @@ export interface FormFlowClient {
   submit(slug: string, payload: SubmitPayload, opts?: SubmitOptions): Promise<SubmitSuccess>;
   /**
    * Validate a single step (POSTs the submit endpoint with `_step`). With
-   * `opts.schema` the body is serialized exactly like the final submit (same
-   * format, same visible fields; files are not sent). Without it, a flat JSON
-   * body of `values` is sent, as before.
+   * `opts.schema` the JSON body holds exactly the fields and values the final
+   * submit sends (same visible fields, text for multipart forms, checkbox
+   * arrays kept, a provided file as `{ name, size, type }`, never its bytes).
+   * Without it, a flat JSON body of `values` is sent, as before.
    */
   validateStep(
     slug: string,
@@ -234,16 +240,14 @@ export function createFormFlowClient(opts: FormFlowClientOptions): FormFlowClien
 
     async validateStep(slug, values, stepIndicator, stepOpts = {}) {
       if (stepOpts.schema) {
-        // Same serialization and semantics as the final submit. Files are left
-        // out: the server validates them on the final submit only.
-        const schema = stepOpts.schema;
-        const withoutFiles: FormValues = { ...values };
-        for (const field of schema.fields) {
-          if (field.type === 'file') delete withoutFiles[field.name];
-        }
-        const data = buildSubmitData(schema, withoutFiles, { stepIndicator });
-        return postSubmit<StepValidationSuccess>(`${formUrl(slug)}/submit`, data, {
+        // The same fields and values as the final submit, as JSON (see
+        // buildStepValidationBody): arrays keep their shape, files are
+        // represented but never uploaded.
+        return jsonRequest<StepValidationSuccess>(`${formUrl(slug)}/submit`, {
+          method: 'POST',
+          body: JSON.stringify(buildStepValidationBody(stepOpts.schema, values, stepIndicator)),
           signal: stepOpts.signal,
+          headers: { 'Content-Type': 'application/json' },
         });
       }
       // Validate-only mode: POST the submit endpoint with `_step`. No schema is
