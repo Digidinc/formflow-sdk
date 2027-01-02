@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFormStore } from './store';
 import { buildSubmitData } from './serialize';
 import { FormFlowError } from './errors';
@@ -39,6 +39,9 @@ function mockStripe(script: {
   const loader = vi.fn(async () => ({ loadStripe }));
   return { loader, loadStripe, stripe, elements, element };
 }
+
+// Each store keeps unresolved payment attempts in sessionStorage; start clean.
+beforeEach(() => sessionStorage.clear());
 
 const paymentForm: FormSchema = {
   title: 'Donate',
@@ -499,6 +502,7 @@ describe('store.submit with a card payment', () => {
       const notReleased = await lostThenEdit(async () => ({ status: 'pending', amount: 5000, currency: 'usd' }));
       expect(notReleased.second.error?.message).toMatch(/could not be released/);
       expect(notReleased.client.submit).toHaveBeenCalledTimes(1);
+      sessionStorage.clear(); // a separate visitor
       const offline = await lostThenEdit(async () => {
         throw new FormFlowError('offline', { code: 'network', status: 0 });
       });
@@ -526,6 +530,141 @@ describe('store.submit with a card payment', () => {
       expect(client.checkPayment).toHaveBeenCalledWith('donate', expect.objectContaining({ cancel: false }));
       expect(client.submit).toHaveBeenCalledTimes(1);
       expect(stripe.stripe.confirmPayment).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('unresolved attempts survive reset() and reloads', () => {
+    const lostAnswer = async (
+      check: FormFlowClient['checkPayment'],
+      confirm: Array<Record<string, unknown>> = [{ error: { message: 'Network error.' } }]
+    ) => {
+      let n = 0;
+      const stripe = mockStripe({ confirm: confirm as never });
+      const client = mockClient(async (_slug, payload) => {
+        n += 1;
+        const amount = Math.round(Number(payload.values.total) * 100);
+        return {
+          success: true,
+          message: 'ok',
+          redirectUrl: null,
+          payment: { provider: 'stripe', clientSecret: `pi_${n}_secret_x`, amount, currency: 'usd', status: 'pending' },
+        } as SubmitSuccess;
+      }, check);
+      const mount = async (store: ReturnType<typeof createFormStore>) =>
+        store.attachPayment(
+          'pay',
+          await mountPaymentElement(document.createElement('div'), {
+            stripe: stripe.loader,
+            publishableKey: 'pk',
+            currency: 'usd',
+            amount: 2500,
+          })
+        );
+      const store = createFormStore(paymentForm, { client });
+      await mount(store);
+      store.setFieldValue('qty', 4); // 50.00
+      expect((await store.submit()).ok).toBe(false); // the answer never came back
+      return { store, client, stripe, mount };
+    };
+
+    it('keeps the attempt (intent and key, never the client secret) in session storage', async () => {
+      await lostAnswer(async () => ({ status: 'paid', amount: 5000, currency: 'usd' }));
+      const kept = sessionStorage.getItem('formflow:payment:donate') ?? '';
+      expect(JSON.parse(kept)).toMatchObject({ intent: 'pi_1', field: 'pay', amount: 5000, currency: 'usd' });
+      expect(kept).not.toContain('secret');
+    });
+
+    it('resolves it before the next checkout after reset(): paid means no second charge', async () => {
+      const { store, client, stripe } = await lostAnswer(async () => ({
+        status: 'paid',
+        amount: 5000,
+        currency: 'usd',
+      }));
+      store.reset();
+      store.setFieldValue('qty', 4);
+      const result = await store.submit();
+      expect(client.checkPayment).toHaveBeenCalledWith('donate', {
+        paymentIntent: 'pi_1',
+        paymentKey: expect.stringMatching(/^[A-Za-z0-9_-]{16,}$/),
+        cancel: true,
+      });
+      expect(client.submit).toHaveBeenCalledTimes(1);
+      expect(stripe.stripe.confirmPayment).toHaveBeenCalledTimes(1);
+      expect(result.result?.payment).toMatchObject({ amount: 5000, status: 'paid' });
+      expect(sessionStorage.getItem('formflow:payment:donate')).toBeNull();
+    });
+
+    it('after reset(), starts exactly one new attempt once the old one is canceled', async () => {
+      const { store, client, stripe } = await lostAnswer(
+        async (_slug, input) => ({ status: input.cancel ? 'canceled' : 'pending', amount: 5000, currency: 'usd' }),
+        [{ error: { message: 'Network error.' } }, { paymentIntent: { status: 'succeeded' } }]
+      );
+      store.reset();
+      store.setFieldValue('qty', 8);
+      expect((await store.submit()).ok).toBe(true);
+      expect(client.submit).toHaveBeenCalledTimes(2);
+      const keys = submitCalls(client).map((c) => c[1].paymentKey);
+      expect(keys[0]).not.toBe(keys[1]);
+      expect(stripe.stripe.confirmPayment).toHaveBeenLastCalledWith(
+        expect.objectContaining({ clientSecret: 'pi_2_secret_x' })
+      );
+      expect(sessionStorage.getItem('formflow:payment:donate')).toBeNull();
+    });
+
+    it('resolves it in a new store after a reload', async () => {
+      const first = await lostAnswer(async () => ({ status: 'paid', amount: 5000, currency: 'usd' }));
+      const reloaded = createFormStore(paymentForm, { client: first.client });
+      await first.mount(reloaded);
+      reloaded.setFieldValue('qty', 1);
+      const result = await reloaded.submit();
+      expect(first.client.checkPayment).toHaveBeenLastCalledWith('donate', expect.objectContaining({ paymentIntent: 'pi_1', cancel: true }));
+      expect(first.client.submit).toHaveBeenCalledTimes(1);
+      expect(result.result?.payment).toMatchObject({ amount: 5000, status: 'paid' });
+    });
+
+    it('does not loop on an intent found canceled during an unchanged retry', async () => {
+      const { store, client, stripe } = await lostAnswer(
+        async () => ({ status: 'canceled', amount: 5000, currency: 'usd' }),
+        [{ error: { message: 'Your card was declined.' } }, { paymentIntent: { status: 'succeeded' } }]
+      );
+      expect((await store.submit()).ok).toBe(true); // same values
+      expect((await store.submit()).ok).toBe(true); // a later submit is a normal one
+      expect(client.checkPayment).toHaveBeenCalledTimes(1);
+      const keys = submitCalls(client).map((c) => c[1].paymentKey);
+      expect(keys).toHaveLength(3);
+      expect(new Set(keys).size).toBe(3);
+      expect(stripe.stripe.confirmPayment).toHaveBeenCalledTimes(3);
+    });
+
+    it('never confirms a canceled intent the plugin replays, and drops its key', async () => {
+      let n = 0;
+      const stripe = mockStripe();
+      const client = mockClient(async () => {
+        n += 1;
+        return {
+          success: true,
+          message: 'ok',
+          redirectUrl: null,
+          payment: { provider: 'stripe', clientSecret: `pi_${n}_secret_x`, amount: 2500, currency: 'usd', status: n === 1 ? 'canceled' : 'pending' },
+        } as SubmitSuccess;
+      });
+      const store = createFormStore(paymentForm, { client });
+      store.attachPayment(
+        'pay',
+        await mountPaymentElement(document.createElement('div'), {
+          stripe: stripe.loader,
+          publishableKey: 'pk',
+          currency: 'usd',
+          amount: 2500,
+        })
+      );
+      store.setFieldValue('qty', 2);
+      const first = await store.submit();
+      expect(first.error?.message).toMatch(/canceled/);
+      expect(stripe.stripe.confirmPayment).not.toHaveBeenCalled();
+      expect((await store.submit()).ok).toBe(true);
+      const keys = submitCalls(client).map((c) => c[1].paymentKey);
+      expect(keys[0]).not.toBe(keys[1]);
     });
   });
 

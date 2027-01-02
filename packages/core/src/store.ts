@@ -111,6 +111,14 @@ export interface FormStoreOptions {
   captcha?: CaptchaConfig;
   onSubmitSuccess?(result: SubmitSuccess, values: FormValues): void;
   onSubmitError?(error: FormFlowError): void;
+  /**
+   * Where an unresolved card payment attempt (its PaymentIntent id and attempt
+   * key, never the client secret) is kept, so `reset()` or a page reload within
+   * the session cannot forget a payment that may have charged. Default:
+   * `sessionStorage` when available; `null` keeps it in memory only (it still
+   * survives `reset()`).
+   */
+  paymentStorage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
 }
 
 /** Options for {@link FormFlowStore.getVisibleFields} / `getStepFields`. */
@@ -445,6 +453,8 @@ export function createFormStore(
 
   function reset(values?: FormValues): void {
     paymentKey = null;
+    // The unresolved attempt is kept: it may have charged, so the next checkout
+    // resolves it first (see runSubmit).
     pendingPayment = null;
     for (const key of Object.keys(captchaTokens)) {
       delete captchaTokens[key as CaptchaProvider];
@@ -610,6 +620,51 @@ export function createFormStore(
     key: string;
     intent: string;
   } | null = null;
+  /**
+   * The attempt that may have charged, kept in `paymentStorage` as well: set
+   * before a confirmation starts, cleared once its outcome is known (paid,
+   * processing or canceled). Unlike `pendingPayment` it survives `reset()` and
+   * reloads, and any later checkout resolves it first.
+   */
+  interface UnresolvedAttempt {
+    intent: string;
+    key: string;
+    field: string;
+    amount: number;
+    currency: string;
+  }
+  const storage =
+    options.paymentStorage !== undefined
+      ? options.paymentStorage
+      : (() => {
+          try {
+            return typeof sessionStorage === 'undefined' ? null : sessionStorage;
+          } catch {
+            return null; // e.g. storage disabled by the browser
+          }
+        })();
+  const storageKey = `formflow:payment:${schema.slug}`;
+  let unresolved: UnresolvedAttempt | null = (() => {
+    try {
+      const raw = storage?.getItem(storageKey);
+      const parsed = raw ? (JSON.parse(raw) as UnresolvedAttempt) : null;
+      return parsed && typeof parsed.intent === 'string' && typeof parsed.key === 'string'
+        ? parsed
+        : null;
+    } catch {
+      return null;
+    }
+  })();
+  const keepUnresolved = (attempt: UnresolvedAttempt | null) => {
+    unresolved = attempt;
+    try {
+      if (attempt) storage?.setItem(storageKey, JSON.stringify(attempt));
+      else storage?.removeItem(storageKey);
+    } catch {
+      // Memory still holds it for this page.
+    }
+  };
+
   /** The submit in flight: overlapping calls share it, so one confirmation runs at a time. */
   let inFlight: Promise<SubmitOutcome> | null = null;
 
@@ -672,33 +727,46 @@ export function createFormStore(
     });
 
     try {
-      if (pendingPayment) {
+      if (pendingPayment || unresolved) {
         // Never start or repeat a payment while the earlier one might have
-        // charged: ask the plugin for its real state first. When the form was
-        // edited, the plugin also cancels it if it can still be canceled.
-        const earlier = pendingPayment;
-        const changed = earlier.values !== current;
+        // charged: ask the plugin for its real state first. Without the same
+        // form values and the client secret in memory (after an edit, a
+        // reset() or a reload) the earlier intent cannot be retried, so the
+        // plugin also cancels it if it can still be canceled.
+        const earlier = pendingPayment ?? null;
+        const attempt = earlier ?? unresolved!;
+        const changed = !earlier || earlier.values !== current;
         let check: { status: string; amount: number; currency: string };
         try {
           if (!client.checkPayment) throw new Error('unsupported');
           check = await client.checkPayment(schema.slug, {
-            paymentIntent: earlier.intent,
-            paymentKey: earlier.key,
+            paymentIntent: attempt.intent,
+            paymentKey: attempt.key,
             cancel: changed,
           });
         } catch {
           throw paymentFailure(
-            earlier.field,
+            attempt.field,
             'We could not check your earlier payment. Please try again.'
           );
         }
         if (['paid', 'processing', 'partially_refunded', 'refunded'].includes(check.status)) {
           // The earlier attempt went through (its answer was lost): that is the payment.
-          const { clientSecret: _secret, ...info } = earlier.response.payment!;
           const status = check.status === 'processing' ? 'processing' : 'paid';
-          const result: SubmitSuccess = { ...earlier.response, payment: { ...info, status } };
+          const info = earlier
+            ? (({ clientSecret: _secret, ...rest }) => rest)(earlier.response.payment!)
+            : { provider: 'stripe' as const, amount: check.amount, currency: check.currency };
+          const result: SubmitSuccess = earlier
+            ? { ...earlier.response, payment: { ...info, status } }
+            : {
+                success: true,
+                message: schema.successMessage ?? 'Thank you for your submission',
+                redirectUrl: null,
+                payment: { ...info, status },
+              };
           pendingPayment = null;
           paymentKey = null;
+          keepUnresolved(null);
           setState({
             status: 'success',
             isSubmitting: false,
@@ -713,14 +781,18 @@ export function createFormStore(
               currency: check.currency,
             },
           });
-          options.onSubmitSuccess?.(result, earlier.submitted);
+          options.onSubmitSuccess?.(result, earlier?.submitted ?? {});
           return { ok: true, result };
         }
         if (check.status === 'canceled') {
-          pendingPayment = null; // it can never charge now: a new attempt follows
+          // It can never charge now. Drop its key too, or the plugin would
+          // answer the canceled intent again: exactly one new attempt follows.
+          pendingPayment = null;
+          paymentKey = null;
+          keepUnresolved(null);
         } else if (changed) {
           throw paymentFailure(
-            earlier.field,
+            attempt.field,
             'Your earlier payment could not be released yet. Please try again.'
           );
         }
@@ -788,6 +860,17 @@ export function createFormStore(
         const { clientSecret, ...info } = response.payment;
         const priced = { amount: info.amount, currency: info.currency };
         let status = info.status;
+        if (status === 'canceled') {
+          // A replay of an attempt that was canceled: never confirm it, and
+          // drop its key so the next submit is one fresh attempt.
+          paymentKey = null;
+          pendingPayment = null;
+          keepUnresolved(null);
+          throw paymentFailure(
+            field.name,
+            'This payment was canceled. Submit again to start a new payment.'
+          );
+        }
         if (status !== 'paid' && status !== 'processing') {
           pendingPayment = {
             response,
@@ -797,6 +880,14 @@ export function createFormStore(
             key: paymentKey?.key ?? pendingPayment?.key ?? '',
             intent: (clientSecret ?? '').split('_secret_')[0],
           };
+          // Durable before confirming: from here on it may charge.
+          keepUnresolved({
+            intent: pendingPayment.intent,
+            key: pendingPayment.key,
+            field: field.name,
+            amount: info.amount,
+            currency: info.currency,
+          });
           if (!prepared) await prepare();
           const { [field.name]: _previous, ...errors } = state.errors;
           setState({ payment: { status: 'confirming', error: null, ...priced }, errors });
@@ -812,6 +903,7 @@ export function createFormStore(
       }
       pendingPayment = null;
       paymentKey = null;
+      keepUnresolved(null);
 
       setState({
         status: 'success',
