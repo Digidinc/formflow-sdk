@@ -488,7 +488,9 @@ export function createFormStore(
       const stepIndicator = step?.id ?? currentStep;
       setState({ isValidating: true });
       try {
-        const validationRequest = client.validateStep(schema.slug, state.values, stepIndicator);
+        const validationRequest = client.validateStep(schema.slug, state.values, stepIndicator, {
+          schema,
+        });
         // The plugin records a start as soon as it handles first-step validation,
         // including validation-error responses. Avoid posting a duplicate later.
         if (currentStep === 0) hasTrackedStart = true;

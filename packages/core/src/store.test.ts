@@ -319,7 +319,9 @@ describe('createFormStore — multi-step navigation', () => {
     });
     store.setValues({ first_name: 'Ada', last_name: 'Lovelace' });
     expect(await store.nextStep()).toBe(true);
-    expect(validateStep).toHaveBeenCalledWith('wizard-form', expect.any(Object), 'step-1');
+    expect(validateStep).toHaveBeenCalledWith('wizard-form', expect.any(Object), 'step-1', {
+      schema: multiStepForm,
+    });
     expect(store.getState().currentStep).toBe(1);
   });
 

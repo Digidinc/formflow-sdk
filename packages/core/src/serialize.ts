@@ -56,20 +56,25 @@ function toPart(value: unknown): string {
   return String(value);
 }
 
-const holdsFile = (value: unknown): boolean =>
-  Array.isArray(value) ? value.some((f) => isFile(f)) : isFile(value);
+/**
+ * Whether submits of this form are multipart. Decided once from the schema:
+ * a form with any file field (visible or not, with or without a File) always
+ * sends multipart, so the format never depends on visibility or on computed
+ * totals that change while the user types.
+ */
+export function sendsMultipart(schema: FormSchema): boolean {
+  return schema.fields.some((field) => field.type === 'file');
+}
 
 /**
- * The values as the plugin will read them. A multipart submit (a visible file
- * field holds a File) sends every scalar as text, so conditional rules and
- * validation must see that text too: `12` typed into a number field arrives as
- * `'12'`, and `contains` treats the two differently. Formula fields keep their
- * computed values because the server computes them itself. For a JSON submit
- * (and whenever no file field holds a File) `values` is returned unchanged.
+ * The values as the plugin will read them. Multipart sends every scalar as
+ * text, so conditional rules and validation must see that text too: `12` typed
+ * into a number field arrives as `'12'`, and `contains` treats the two
+ * differently. Formula fields keep their computed values because the server
+ * computes them itself. For a JSON form `values` is returned unchanged.
  */
 export function valuesAsSent(schema: FormSchema, values: FormValues): FormValues {
-  const fileFields = schema.fields.filter((f) => f.type === 'file' && holdsFile(values[f.name]));
-  if (fileFields.length === 0) return values;
+  if (!sendsMultipart(schema)) return values;
   const text: FormValues = { ...values };
   for (const field of schema.fields) {
     if (field.type === 'file' || isLayoutField(field.type) || fieldFormula(field)) continue;
@@ -77,8 +82,7 @@ export function valuesAsSent(schema: FormSchema, values: FormValues): FormValues
     if (value === undefined) continue;
     text[field.name] = Array.isArray(value) ? value.map(toPart) : toPart(value);
   }
-  const { visible } = partitionFieldsByVisibility(schema.fields, text);
-  return fileFields.some((field) => visible.includes(field)) ? text : values;
+  return text;
 }
 
 /**
@@ -96,12 +100,10 @@ export function buildSubmitData(
   const { honeypotValue, captchaTokens, stepIndicator, resumeToken } = extras;
 
   // The set of fields whose values are eligible for the payload: visible,
-  // non-layout, evaluated on the values as the server will read them.
-  // Multipart is required when a visible file field holds a real File, which is
-  // exactly when `valuesAsSent` switches to the text form.
-  const sent = valuesAsSent(schema, values);
-  const isMultipart = sent !== values;
-  const { visible } = partitionFieldsByVisibility(schema.fields, sent);
+  // non-layout, evaluated on the values as the server will read them. The
+  // format is fixed by the schema (see `sendsMultipart`).
+  const isMultipart = sendsMultipart(schema);
+  const { visible } = partitionFieldsByVisibility(schema.fields, valuesAsSent(schema, values));
   const includedFields = visible.filter((field) => !isLayoutField(field.type));
 
   // Control fields (honeypot/captcha/step/resume) appended after values.

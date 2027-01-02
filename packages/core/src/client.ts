@@ -76,12 +76,17 @@ export interface FormFlowClient {
   trackStart?(slug: string, opts?: { signal?: AbortSignal }): Promise<void>;
   /** Submit a form. Returns the success body (honeypot fake-success included). */
   submit(slug: string, payload: SubmitPayload, opts?: SubmitOptions): Promise<SubmitSuccess>;
-  /** Validate a single step (POSTs the submit endpoint with `_step`). */
+  /**
+   * Validate a single step (POSTs the submit endpoint with `_step`). With
+   * `opts.schema` the body is serialized exactly like the final submit (same
+   * format, same visible fields; files are not sent). Without it, a flat JSON
+   * body of `values` is sent, as before.
+   */
   validateStep(
     slug: string,
     values: FormValues,
     stepIndicator: string | number,
-    opts?: SubmitOptions
+    opts?: SubmitOptions & { schema?: FormSchema }
   ): Promise<StepValidationSuccess>;
   /** Save a partial submission (Pro). Returns a resume token + expiry. */
   savePartial(slug: string, values: FormValues, opts?: PartialOptions): Promise<PartialSaveResult>;
@@ -228,6 +233,19 @@ export function createFormFlowClient(opts: FormFlowClientOptions): FormFlowClien
     },
 
     async validateStep(slug, values, stepIndicator, stepOpts = {}) {
+      if (stepOpts.schema) {
+        // Same serialization and semantics as the final submit. Files are left
+        // out: the server validates them on the final submit only.
+        const schema = stepOpts.schema;
+        const withoutFiles: FormValues = { ...values };
+        for (const field of schema.fields) {
+          if (field.type === 'file') delete withoutFiles[field.name];
+        }
+        const data = buildSubmitData(schema, withoutFiles, { stepIndicator });
+        return postSubmit<StepValidationSuccess>(`${formUrl(slug)}/submit`, data, {
+          signal: stepOpts.signal,
+        });
+      }
       // Validate-only mode: POST the submit endpoint with `_step`. No schema is
       // required here because the server resolves the step's fields itself; we
       // build a minimal flat JSON body of the provided values + `_step`.

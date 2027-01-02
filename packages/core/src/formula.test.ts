@@ -8,6 +8,7 @@ import {
 } from './formula';
 import { partitionFieldsByVisibility } from './conditional';
 import { createFormStore } from './store';
+import { createFormFlowClient } from './client';
 import { buildSubmitData } from './serialize';
 import type { FormFlowClient } from './client';
 import type { FormField, FormSchema } from './types';
@@ -280,11 +281,11 @@ describe('store: calculated fields', () => {
       ],
     };
     const store = createFormStore(schema, { client: client(), initialValues: { x1: 12 } });
-    // JSON: 12 is a number, so neither rule matches (server agrees: it gets 12).
-    expect(store.getState().visibleFieldNames).toEqual(['doc', 'x1', 'c1']);
-    // With a file the submit is multipart: x1 arrives as '12' and reveals x2 on
-    // the server, so it is revealed (and required) here too. c1 is computed by
-    // the server as the number 24, so x3 stays hidden on both sides.
+    // The form has a file field, so every submit is multipart (file attached or
+    // not): x1 arrives as '12' and reveals x2 on the server, so it is revealed
+    // (and required) here from the start. c1 is computed by the server as the
+    // number 24, so x3 stays hidden on both sides.
+    expect(store.getState().visibleFieldNames).toEqual(['doc', 'x1', 'c1', 'x2']);
     store.setFieldValue('doc', new File(['x'], 'a.txt', { type: 'text/plain' }));
     expect(store.getState().visibleFieldNames).toEqual(['doc', 'x1', 'c1', 'x2']);
     expect(store.validateForm().errors.x2).toEqual(['x2 is required']);
@@ -292,6 +293,93 @@ describe('store: calculated fields', () => {
     expect(sent.isMultipart).toBe(true);
     expect(sent.formData?.get('x2')).toBe('5');
     expect(sent.formData?.get('x3')).toBeNull();
+  });
+
+  it('fixes the format up front, even when a file field appears only after a total changes', () => {
+    // bonus is shown when price contains '1' (text), total = price + bonus, and
+    // the receipt (file) is shown only when total is 100. Deciding the format
+    // from a visible File flips between JSON (100, receipt shown) and multipart
+    // (105, receipt hidden); the format is fixed by the schema instead.
+    const schema = {
+      ...orderForm,
+      fields: [
+        field({ type: 'number', name: 'price', label: 'Price' }),
+        field({
+          type: 'number',
+          name: 'bonus',
+          label: 'Bonus',
+          conditional: { field: 'price', operator: 'contains', value: '1' },
+        }),
+        field({ type: 'calculated', name: 'total', label: 'Total', attributes: { formula: 'price + bonus' } }),
+        field({
+          type: 'file',
+          name: 'receipt',
+          label: 'Receipt',
+          conditional: { field: 'total', operator: 'equals', value: '100' },
+        }),
+      ],
+    };
+    const store = createFormStore(schema, { client: client(), initialValues: { price: 100, bonus: 5 } });
+    store.setFieldValue('receipt', new File(['x'], 'r.txt', { type: 'text/plain' }));
+    expect(store.getState().values.total).toBe(105);
+    const sent = buildSubmitData(schema, store.getState().values);
+    expect(sent.isMultipart).toBe(true);
+    // What the plugin computes from that multipart body (all text).
+    const body = Object.fromEntries([...sent.formData!.entries()].filter(([, v]) => typeof v === 'string'));
+    const server = resolveFormulas(schema.fields, body, (all, current) => partitionFieldsByVisibility(all, current).visible);
+    expect(server.get('total')).toBe(105);
+    expect(store.getState().visibleFieldNames).not.toContain('receipt');
+  });
+
+  it('serializes server step validation exactly like the final submit', async () => {
+    const schema: FormSchema = {
+      ...orderForm,
+      fields: [
+        field({ id: 'f_x1', type: 'number', name: 'x1', label: 'x1' }),
+        field({
+          id: 'f_receipt_no',
+          type: 'text',
+          name: 'receipt_no',
+          label: 'Receipt number',
+          required: true,
+          conditional: { field: 'x1', operator: 'contains', value: '1' },
+        }),
+        field({ id: 'f_doc', type: 'file', name: 'doc', label: 'Doc' }),
+      ],
+      settings: {
+        ...orderForm.settings,
+        layout: 'multi-step',
+        steps: [
+          { id: 's1', title: 'One', fields: ['f_x1', 'f_receipt_no'] },
+          { id: 's2', title: 'Two', fields: ['f_doc'] },
+        ],
+      },
+    };
+    const requests: Array<{ url: string; body: unknown }> = [];
+    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+      requests.push({ url, body: init.body });
+      return new Response(JSON.stringify({ data: { valid: true, step: 's1', errors: {} } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    const realClient = createFormFlowClient({ baseUrl: 'http://cms.test', fetch: fetchMock as never });
+    const store = createFormStore(schema, {
+      client: realClient,
+      serverStepValidation: true,
+      initialValues: { x1: 12, receipt_no: 'R-1' },
+    });
+    store.setFieldValue('doc', new File(['x'], 'a.txt', { type: 'text/plain' }));
+    expect(await store.nextStep()).toBe(true);
+    const body = requests[0].body as FormData;
+    // Multipart, like the final submit: x1 is '12' (so the server reveals the
+    // receipt number, as the SDK does), the receipt number is sent, no file.
+    expect(body).toBeInstanceOf(FormData);
+    expect(body.get('x1')).toBe('12');
+    expect(body.get('receipt_no')).toBe('R-1');
+    expect(body.get('_step')).toBe('s1');
+    expect(body.get('doc')).toBeNull();
+    expect(store.getState().visibleFieldNames).toContain('receipt_no');
   });
 
   it('changes nothing for schemas without formulas (older plugins)', () => {
