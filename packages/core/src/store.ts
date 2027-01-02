@@ -25,7 +25,7 @@ import type {
 } from './types';
 import { DEFAULT_HONEYPOT_FIELD, isLayoutField } from './constants';
 import { partitionFieldsByVisibility } from './conditional';
-import { resolveFormulas } from './formula';
+import { fieldFormula, resolveFormulas } from './formula';
 import {
   validateFields,
   validateFiles,
@@ -229,6 +229,8 @@ export function createFormStore(
    * Set every calculated field that has a formula to its live result ('' for
    * "no value"). Formula fields are read-only: the app cannot override them.
    */
+  const formulaNames = schema.fields.filter((f) => fieldFormula(f)).map((f) => f.name);
+
   function withFormulas(values: FormValues): FormValues {
     const results = resolveFormulas(
       schema.fields,
@@ -331,6 +333,7 @@ export function createFormStore(
    * that just became hidden (a hidden field enforces nothing).
    */
   function applyValueChange(changedValues: FormValues, patch: Partial<FormFlowState>): void {
+    const previousValues = state.values;
     const nextValues = withFormulas(changedValues);
     const nextVisible = computeVisibleFieldNames(nextValues);
     const visibleSet = new Set(nextVisible);
@@ -344,6 +347,13 @@ export function createFormStore(
       errors: nextErrors,
       ...patch,
     });
+    // A computed field cannot be edited or blurred: re-check it when its value
+    // changes while it shows an error, so fixing an input clears the error.
+    for (const name of formulaNames) {
+      if (nextValues[name] !== previousValues[name] && (state.errors[name]?.length ?? 0) > 0) {
+        runFieldValidation(name);
+      }
+    }
   }
 
   function setFieldValue(name: string, value: unknown): void {

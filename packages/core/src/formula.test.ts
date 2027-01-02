@@ -1,62 +1,68 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  FORMULA_MAX_DEPTH,
-  FORMULA_MAX_LENGTH,
-  computeFormulaValues,
-  parseFormula,
-  type FormulaField,
-} from './formula';
+import { FORMULA_MAX_DEPTH, FORMULA_MAX_LENGTH, parseFormula, resolveFormulas } from './formula';
+import { partitionFieldsByVisibility } from './conditional';
 import { createFormStore } from './store';
 import { buildSubmitData } from './serialize';
 import type { FormFlowClient } from './client';
-import type { FormSchema } from './types';
+import type { FormField, FormSchema } from './types';
 import { field } from './__fixtures__/forms';
+import vectors from './__fixtures__/formula-vectors.json';
 
-const calc = (name: string, formula: unknown): FormulaField => ({
-  type: 'calculated',
-  name,
-  attributes: { formula },
-});
-const num = (name: string): FormulaField => ({ type: 'number', name });
+const inputs = ['a', 'b', 'c'].map((name) => ({ type: 'number', name }));
 const run = (formula: string, values: Record<string, unknown> = {}) =>
-  computeFormulaValues([num('a'), num('b'), calc('out', formula)], values).get('out');
+  resolveFormulas(
+    [...inputs, { type: 'calculated', name: 'out', attributes: { formula } }],
+    values,
+    (all) => all
+  ).get('out');
 
-describe('formula evaluator (same vectors as the plugin server)', () => {
-  it.each([
-    ['1 + 2 * 3', {}, 7],
-    ['(1 + 2) * 3', {}, 9],
-    ['10 - 4 - 3', {}, 3],
-    ['-a + +b', { a: 2, b: 5 }, 3],
-    ['0.1 + 0.2', {}, 0.3],
-    ['a * b', { a: '3', b: ' 2.5 ' }, 7.5],
-    ['min(a, b, 7)', { a: 4, b: 9 }, 4],
-    ['MAX(a, b)', { a: 4, b: 9 }, 9],
-    ['round(-2.5)', {}, -3],
-    ['round(1.005, 2)', {}, 1.01],
-    ['round(1, 11)', {}, null],
-    ['if(a > 10, a * 0.9, a)', { a: 20 }, 18],
-    ['(a >= 1) + (a == 1) + (a != 1) + (a < 1) + (a <= 1)', { a: 1 }, 3],
-    ['a + b', { a: 4 }, 4],
-    ['a + b', { a: 4, b: '' }, 4],
-    ['a + b', { a: 4, b: 'abc' }, null],
-    ['a + b', { a: 4, b: true }, null],
-    ['a / b', { a: 4, b: 0 }, null],
-    ['if(b == 0, 0, a / b)', { a: 4, b: 0 }, 0],
-    ['a * 10', { a: 1e308 }, null],
-  ] as const)('%s with %j = %s', (formula, values, expected) => {
-    expect(run(formula, values)).toBe(expected);
-  });
-
-  it('rejects unsafe or malformed input with a message, never by running it', () => {
-    for (const bad of ['a +', 'a = 1', 'a < b < c', 'alert(1)', 'process.exit()', 'a ^ 2']) {
-      expect(parseFormula(bad).ok).toBe(false);
+// Identical vectors are run by the FormFlow plugin's server test, so the value
+// the SDK shows is the value the server stores.
+describe('formula evaluator (shared vectors with the plugin server)', () => {
+  it.each(vectors.evaluate as unknown as Array<[string, Record<string, unknown>, number | null]>)(
+    '%s with %j = %s',
+    (formula, values, expected) => {
+      expect(run(formula, values)).toBe(expected);
     }
+  );
+
+  it('rejects unsafe, malformed and overflowing formulas without running them', () => {
+    for (const bad of vectors.invalid) expect(parseFormula(bad).ok).toBe(false);
     expect(parseFormula('x'.repeat(FORMULA_MAX_LENGTH + 1))).toMatchObject({ ok: false });
     const deep = FORMULA_MAX_DEPTH + 1;
     expect(parseFormula(`${'('.repeat(deep)}1${')'.repeat(deep)}`)).toEqual({
       ok: false,
       error: 'Formula is nested too deeply.',
     });
+  });
+
+  const groups = vectors.resolve as unknown as Array<{
+    name: string;
+    fields: FormField[];
+    cases: Array<[Record<string, unknown>, Record<string, unknown>]>;
+  }>;
+  it.each(groups.map((group) => [group.name, group] as const))(
+    'resolves formulas and visibility together: %s',
+    (_name, group) => {
+      for (const [values, expected] of group.cases) {
+        const results = resolveFormulas(
+          group.fields,
+          values,
+          (all, current) => partitionFieldsByVisibility(all, current).visible
+        );
+        expect(Object.fromEntries(Object.keys(expected).map((n) => [n, results.get(n)]))).toEqual(
+          expected
+        );
+      }
+    }
+  );
+
+  it('resolves long chains without recursion across fields', () => {
+    const chain = [{ type: 'number', name: 'c0' }];
+    for (let i = 1; i <= 3000; i += 1) {
+      chain.push({ type: 'calculated', name: `c${i}`, attributes: { formula: `c${i - 1} + 1` } } as never);
+    }
+    expect(resolveFormulas(chain, { c0: 1 }, (all) => all).get('c3000')).toBe(3001);
   });
 });
 
@@ -147,6 +153,64 @@ describe('store: calculated fields', () => {
     expect(store.getState().values.total).toBe(10);
     const body = buildSubmitData(orderForm, store.getState().values);
     expect(body.json).toMatchObject({ total: 10, per_item: 2.5 });
+  });
+
+  it('shows the same value the server stores when visibility depends on totals', () => {
+    const chain: FormField[] = [field({ type: 'radio', name: 'switch', label: 'S' })];
+    for (let i = 1; i <= 6; i += 1) {
+      chain.push(
+        field({
+          type: 'number',
+          name: `x${i}`,
+          label: `x${i}`,
+          conditional:
+            i === 1
+              ? { field: 'switch', operator: 'equals', value: 'on' }
+              : { field: `c${i - 1}`, operator: 'equals', value: '1' },
+        }),
+        field({ type: 'calculated', name: `c${i}`, label: `c${i}`, attributes: { formula: `x${i}` } })
+      );
+    }
+    const schema = { ...orderForm, fields: chain };
+    const store = createFormStore(schema, { client: client() });
+    const ones = Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => [`x${i}`, 1]));
+    store.setValues({ switch: 'on', ...ones });
+    expect(store.getState().values.c6).toBe(1);
+    store.setFieldValue('switch', 'off');
+    const values = store.getState().values;
+    expect([1, 2, 3, 4, 5, 6].map((i) => values[`c${i}`])).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(store.getState().visibleFieldNames.filter((n) => n.startsWith('x'))).toEqual([]);
+    // What is submitted recomputes to the same values on the server.
+    const body = buildSubmitData(schema, values).json as Record<string, unknown>;
+    const server = resolveFormulas(
+      chain,
+      body,
+      (all, current) => partitionFieldsByVisibility(all, current).visible
+    );
+    expect([1, 2, 3, 4, 5, 6].map((i) => server.get(`c${i}`))).toEqual([0, 0, 0, 0, 0, 0]);
+  });
+
+  it('clears the error of a computed field once its inputs are fixed', () => {
+    const schema = {
+      ...orderForm,
+      fields: [
+        field({ type: 'number', name: 'qty', label: 'Qty' }),
+        field({
+          type: 'calculated',
+          name: 'total',
+          label: 'Total',
+          required: true,
+          attributes: { formula: '1 / qty' },
+        }),
+      ],
+    };
+    const store = createFormStore(schema, { client: client(), validateOn: 'change' });
+    store.setFieldValue('qty', '0');
+    store.validateForm();
+    expect(store.getState().errors.total).toEqual(['Total is required']);
+    store.setFieldValue('qty', '2');
+    expect(store.getState().values.total).toBe(0.5);
+    expect(store.getState().errors.total).toBeUndefined();
   });
 
   it('changes nothing for schemas without formulas (older plugins)', () => {
