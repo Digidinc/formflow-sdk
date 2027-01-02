@@ -309,6 +309,8 @@ export interface SubmitPayment {
    * and callbacks.
    */
   clientSecret?: string;
+  /** The PaymentIntent id (not secret); the store uses it to check an attempt later. */
+  paymentIntent?: string;
   /** Minor units, computed by the server. */
   amount: number;
   currency: string;

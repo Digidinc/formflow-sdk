@@ -84,7 +84,7 @@ const success = (status = 'pending'): SubmitSuccess =>
     success: true,
     message: 'Thanks',
     redirectUrl: null,
-    payment: { provider: 'stripe', clientSecret: 'pi_1_secret_x', amount: 2500, currency: 'usd', status },
+    payment: { provider: 'stripe', clientSecret: 'pi_1_secret_x', paymentIntent: 'pi_1', amount: 2500, currency: 'usd', status },
   }) as SubmitSuccess;
 
 function mockClient(
@@ -262,7 +262,7 @@ describe('store.submit with a card payment', () => {
     const { result } = await store.submit();
     expect(JSON.stringify(result)).not.toContain('secret');
     expect(JSON.stringify(store.getState())).not.toContain('secret');
-    expect(result?.payment).toEqual({ provider: 'stripe', amount: 2500, currency: 'usd', status: 'paid' });
+    expect(result?.payment).toEqual({ provider: 'stripe', paymentIntent: 'pi_1', amount: 2500, currency: 'usd', status: 'paid' });
     expect(JSON.stringify(onSubmitSuccess.mock.calls)).not.toContain('secret');
   });
 
@@ -437,7 +437,7 @@ describe('store.submit with a card payment', () => {
           success: true,
           message: 'ok',
           redirectUrl: null,
-          payment: { provider: 'stripe', clientSecret: `pi_${n}_secret_x`, amount, currency: 'usd', status: 'pending' },
+          payment: { provider: 'stripe', clientSecret: `pi_${n}_secret_x`, paymentIntent: `pi_${n}`, amount, currency: 'usd', status: 'pending' },
         } as SubmitSuccess;
       }, check);
       const store = createFormStore(paymentForm, { client });
@@ -471,7 +471,7 @@ describe('store.submit with a card payment', () => {
       expect(client.submit).toHaveBeenCalledTimes(1);
       expect(stripe.stripe.confirmPayment).toHaveBeenCalledTimes(1);
       expect(second.ok).toBe(true);
-      expect(second.result?.payment).toEqual({ provider: 'stripe', amount: 5000, currency: 'usd', status: 'paid' });
+      expect(second.result?.payment).toEqual({ provider: 'stripe', paymentIntent: 'pi_1', amount: 5000, currency: 'usd', status: 'paid' });
       expect(store.getState().payment).toMatchObject({ status: 'succeeded', amount: 5000 });
     });
 
@@ -547,7 +547,7 @@ describe('store.submit with a card payment', () => {
           success: true,
           message: 'ok',
           redirectUrl: null,
-          payment: { provider: 'stripe', clientSecret: `pi_${n}_secret_x`, amount, currency: 'usd', status: 'pending' },
+          payment: { provider: 'stripe', clientSecret: `pi_${n}_secret_x`, paymentIntent: `pi_${n}`, amount, currency: 'usd', status: 'pending' },
         } as SubmitSuccess;
       }, check);
       const mount = async (store: ReturnType<typeof createFormStore>) =>
@@ -645,7 +645,7 @@ describe('store.submit with a card payment', () => {
           success: true,
           message: 'ok',
           redirectUrl: null,
-          payment: { provider: 'stripe', clientSecret: `pi_${n}_secret_x`, amount: 2500, currency: 'usd', status: n === 1 ? 'canceled' : 'pending' },
+          payment: { provider: 'stripe', clientSecret: `pi_${n}_secret_x`, paymentIntent: `pi_${n}`, amount: 2500, currency: 'usd', status: n === 1 ? 'canceled' : 'pending' },
         } as SubmitSuccess;
       });
       const store = createFormStore(paymentForm, { client });

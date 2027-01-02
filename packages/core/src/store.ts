@@ -755,7 +755,12 @@ export function createFormStore(
           const status = check.status === 'processing' ? 'processing' : 'paid';
           const info = earlier
             ? (({ clientSecret: _secret, ...rest }) => rest)(earlier.response.payment!)
-            : { provider: 'stripe' as const, amount: check.amount, currency: check.currency };
+            : {
+                provider: 'stripe' as const,
+                paymentIntent: attempt.intent,
+                amount: check.amount,
+                currency: check.currency,
+              };
           const result: SubmitSuccess = earlier
             ? { ...earlier.response, payment: { ...info, status } }
             : {
@@ -878,7 +883,7 @@ export function createFormStore(
             values: current,
             submitted,
             key: paymentKey?.key ?? pendingPayment?.key ?? '',
-            intent: (clientSecret ?? '').split('_secret_')[0],
+            intent: info.paymentIntent ?? '',
           };
           // Durable before confirming: from here on it may charge.
           keepUnresolved({
