@@ -50,28 +50,57 @@ export function paymentFieldConfig(field: FormField | undefined): PaymentFieldCo
   };
 }
 
-// https://docs.stripe.com/currencies#special-cases (mirrors the plugin)
+// https://docs.stripe.com/currencies — the same rules and test vectors
+// (__fixtures__/payment-amount-vectors.json) as the plugin, which charges
+// what it computes; this copy only previews the amount.
 const ZERO_DECIMAL = new Set(
-  'bif clp djf gnf jpy kmf krw mga pyg rwf ugx vnd vuv xaf xof xpf'.split(' ')
+  'bif clp djf gnf jpy kmf krw mga pyg rwf vnd vuv xaf xof xpf'.split(' ')
 );
 const THREE_DECIMAL = new Set('bhd jod kwd omr tnd'.split(' '));
-const decimals = (currency: string) =>
-  ZERO_DECIMAL.has(currency) ? 0 : THREE_DECIMAL.has(currency) ? 3 : 2;
+/** Zero-decimal for people, but Stripe takes them as two-decimal values ending in 00. */
+const WHOLE_IN_CENTS = new Set(['isk', 'ugx']);
+const MAX_MINOR = 99999999;
+
+function currencyRule(currency: string): { exponent: number; step: number; digits: number } {
+  if (ZERO_DECIMAL.has(currency)) return { exponent: 0, step: 1, digits: 0 };
+  if (THREE_DECIMAL.has(currency)) return { exponent: 3, step: 10, digits: 3 };
+  if (WHOLE_IN_CENTS.has(currency)) return { exponent: 2, step: 100, digits: 0 };
+  return { exponent: 2, step: 1, digits: 2 };
+}
+
+/**
+ * An amount in major units checked against Stripe's rules for the currency:
+ * `{ minor }` in Stripe's minor units (5000 UGX → 500000), or why it cannot be
+ * charged. `none` means nothing to pay; extra precision is refused, not rounded.
+ */
+export type AmountCheck =
+  | { minor: number }
+  | { problem: 'none' | 'invalid' | 'negative' | 'precision' | 'range' };
+
+export function checkAmount(amount: unknown, currency: string): AmountCheck {
+  if (amount === undefined || amount === null || amount === '' || amount === 0) {
+    return { problem: 'none' };
+  }
+  if (typeof amount !== 'number' || !Number.isFinite(amount)) return { problem: 'invalid' };
+  if (amount < 0) return { problem: 'negative' };
+  const { exponent, step } = currencyRule(currency);
+  const scaled = amount * 10 ** exponent;
+  const minor = Math.round(scaled);
+  if (Math.abs(scaled - minor) > 1e-6 || minor % step !== 0) return { problem: 'precision' };
+  if (minor > MAX_MINOR) return { problem: 'range' };
+  return { minor };
+}
 
 /** Major units to Stripe's minor units (`25, 'usd'` → `2500`), or null when not payable. */
 export function toMinorUnits(amount: unknown, currency: string): number | null {
-  if (typeof amount !== 'number' || !Number.isFinite(amount)) return null;
-  const minor =
-    decimals(currency) === 3
-      ? Math.round(amount * 100) * 10
-      : Math.round(amount * 10 ** decimals(currency));
-  return minor > 0 && minor <= 99999999 ? minor : null;
+  const check = checkAmount(amount, currency);
+  return 'minor' in check ? check.minor : null;
 }
 
-/** `2500, 'usd'` → `'25.00 USD'`. */
+/** `2500, 'usd'` → `'25.00 USD'`; `500000, 'ugx'` → `'5000 UGX'`. */
 export function formatMinorAmount(minor: number, currency: string): string {
-  const digits = decimals(currency);
-  return `${(minor / 10 ** digits).toFixed(digits)} ${currency.toUpperCase()}`;
+  const { exponent, digits } = currencyRule(currency);
+  return `${(minor / 10 ** exponent).toFixed(digits)} ${currency.toUpperCase()}`;
 }
 
 /**

@@ -121,6 +121,8 @@ export {
   paymentFieldConfig,
   paymentAmount,
   toMinorUnits,
+  checkAmount,
+  type AmountCheck,
   formatMinorAmount,
   mountPaymentElement,
   newPaymentKey,

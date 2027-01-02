@@ -35,6 +35,7 @@ import {
   validateSubset,
 } from './validation';
 import { FormFlowError, isFormFlowError } from './errors';
+import { isFile } from './file-rules';
 import {
   isChargingPaymentField,
   newPaymentKey,
@@ -81,9 +82,16 @@ export interface FormFlowState {
 }
 
 export interface PaymentState {
+  /**
+   * `processing` is not paid yet: Stripe is still settling it, and the plugin
+   * marks the submission paid or failed from Stripe's webhook.
+   */
   status: 'confirming' | 'succeeded' | 'processing' | 'failed';
   /** Stripe's message for a declined or failed payment. */
   error: string | null;
+  /** The amount being charged, as the server computed it (minor units). */
+  amount?: number;
+  currency?: string;
 }
 
 /** Options for {@link createFormStore}. */
@@ -585,10 +593,27 @@ export function createFormStore(
   /* ---------------- card payment (see ./payment) ---------------- */
 
   const paymentControllers = new Map<string, PaymentController>();
-  /** Idempotency key of the current attempt; a retry after a lost response reuses it. */
-  let paymentKey: string | null = null;
-  /** A stored submission whose payment is not confirmed yet (e.g. a declined card). */
-  let pendingPayment: { result: SubmitSuccess; field: string } | null = null;
+  /** Idempotency key of the current attempt and the values it was made for. */
+  let paymentKey: { key: string; values: string } | null = null;
+  /**
+   * A stored submission whose payment is not confirmed yet (e.g. a declined
+   * card), with the values it stored. Editing the form abandons it: the next
+   * submit is a new attempt, charged at the server's new amount.
+   */
+  let pendingPayment: {
+    response: SubmitSuccess;
+    field: string;
+    values: string;
+    submitted: FormValues;
+  } | null = null;
+  /** The submit in flight: overlapping calls share it, so one confirmation runs at a time. */
+  let inFlight: Promise<SubmitOutcome> | null = null;
+
+  /** A comparable snapshot of the values (files by name, size and date). */
+  const snapshot = (values: FormValues) =>
+    JSON.stringify(values, (_key, value) =>
+      isFile(value) ? { name: value.name, size: value.size, lastModified: value.lastModified } : value
+    );
 
   function attachPayment(name: string, controller: PaymentController | null): void {
     if (controller) paymentControllers.set(name, controller);
@@ -602,11 +627,19 @@ export function createFormStore(
       fieldErrors: { [field]: [message] },
     });
 
-  async function submit(): Promise<{
-    ok: boolean;
-    result?: SubmitSuccess;
-    error?: FormFlowError;
-  }> {
+  type SubmitOutcome = { ok: boolean; result?: SubmitSuccess; error?: FormFlowError };
+
+  /** Submit the form. A call while a submit is running returns that same submit. */
+  function submit(): Promise<SubmitOutcome> {
+    if (!inFlight) {
+      inFlight = runSubmit().finally(() => {
+        inFlight = null;
+      });
+    }
+    return inFlight;
+  }
+
+  async function runSubmit(): Promise<SubmitOutcome> {
     trackStartOnce(true);
     // Validate the whole form first — never hit the network when invalid.
     const validation = validateForm();
@@ -619,6 +652,12 @@ export function createFormStore(
       });
       return { ok: false };
     }
+
+    // One immutable snapshot of what is submitted and priced.
+    const values = state.values;
+    const current = snapshot(values);
+    if (pendingPayment && pendingPayment.values !== current) pendingPayment = null;
+    if (paymentKey && paymentKey.values !== current) paymentKey = null;
 
     setState({
       status: 'submitting',
@@ -652,43 +691,59 @@ export function createFormStore(
         if (problem) throw paymentFailure(field.name, problem);
         prepared = true;
       };
-      if (field && (pendingPayment || paymentAmount(field, state.values) !== null)) await prepare();
+      if (field && (pendingPayment || paymentAmount(field, values) !== null)) await prepare();
 
-      let result: SubmitSuccess;
+      let response: SubmitSuccess;
+      let submitted: FormValues;
       if (pendingPayment) {
-        // Already stored: only the payment is retried.
-        result = pendingPayment.result;
+        // Already stored with these very values: only the payment is retried.
+        response = pendingPayment.response;
+        submitted = pendingPayment.submitted;
       } else {
-        if (field) paymentKey ??= newPaymentKey();
-        result = await client.submit(
+        if (field) paymentKey ??= { key: newPaymentKey(), values: current };
+        response = await client.submit(
           schema.slug,
           {
             schema,
-            values: state.values,
+            values,
             honeypotValue: honeypotValueFor(),
             captchaTokens: { ...captchaTokens },
-            ...(field && paymentKey ? { paymentKey } : {}),
+            ...(field && paymentKey ? { paymentKey: paymentKey.key } : {}),
           },
           {
             onUploadProgress: (pct) => setState({ uploadProgress: pct }),
           }
         );
+        submitted = values;
       }
 
-      const payment = result.payment;
-      if (payment && field && payment.status !== 'paid' && payment.status !== 'processing') {
-        pendingPayment = { result, field: field.name };
-        if (!prepared) await prepare();
-        const { [field.name]: _previous, ...errors } = state.errors;
-        setState({ payment: { status: 'confirming', error: null }, errors });
-        const outcome = await controller!.confirm(payment.clientSecret);
-        if ('error' in outcome) throw paymentFailure(field.name, outcome.error);
-        setState({ payment: { status: outcome.status, error: null } });
-      } else if (payment) {
-        // A retry of an attempt that was already paid.
+      let result: SubmitSuccess = response;
+      if (field && prepared && !response.payment) {
+        // A payable form whose submit started no payment (e.g. a plugin without
+        // Stripe payments behind this schema): say so instead of "success".
+        throw paymentFailure(
+          field.name,
+          'The form was saved, but no payment was started. Please contact the site owner.'
+        );
+      }
+      if (response.payment && field) {
+        const { clientSecret, ...info } = response.payment;
+        const priced = { amount: info.amount, currency: info.currency };
+        let status = info.status;
+        if (status !== 'paid' && status !== 'processing') {
+          pendingPayment = { response, field: field.name, values: current, submitted };
+          if (!prepared) await prepare();
+          const { [field.name]: _previous, ...errors } = state.errors;
+          setState({ payment: { status: 'confirming', error: null, ...priced }, errors });
+          const outcome = await controller!.confirm(clientSecret ?? '');
+          if ('error' in outcome) throw paymentFailure(field.name, outcome.error);
+          status = outcome.status === 'succeeded' ? 'paid' : 'processing';
+        }
         setState({
-          payment: { status: payment.status === 'paid' ? 'succeeded' : 'processing', error: null },
+          payment: { status: status === 'paid' ? 'succeeded' : 'processing', error: null, ...priced },
         });
+        // The client secret stays inside the store.
+        result = { ...response, payment: { ...info, status } };
       }
       pendingPayment = null;
       paymentKey = null;
@@ -701,7 +756,7 @@ export function createFormStore(
         uploadProgress: null,
         resumeToken: null,
       });
-      options.onSubmitSuccess?.(result, state.values);
+      options.onSubmitSuccess?.(result, submitted);
       return { ok: true, result };
     } catch (err) {
       const error = isFormFlowError(err)
@@ -716,6 +771,7 @@ export function createFormStore(
         error.code === 'validation' || error.code === 'payment_failed'
           ? { ...state.errors, ...(error.fieldErrors ?? {}) }
           : state.errors;
+      const pendingInfo = pendingPayment?.response.payment;
 
       setState({
         status: 'error',
@@ -723,8 +779,15 @@ export function createFormStore(
         submitError: error,
         errors: mergedErrors,
         uploadProgress: null,
-        ...(error.code === 'payment_failed' && pendingPayment
-          ? { payment: { status: 'failed' as const, error: error.message } }
+        ...(error.code === 'payment_failed' && pendingInfo
+          ? {
+              payment: {
+                status: 'failed' as const,
+                error: error.message,
+                amount: pendingInfo.amount,
+                currency: pendingInfo.currency,
+              },
+            }
           : {}),
       });
       options.onSubmitError?.(error);

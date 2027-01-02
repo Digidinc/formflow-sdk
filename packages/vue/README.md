@@ -219,7 +219,7 @@ For a payment field with an amount and currency (`isChargingPaymentField(field)`
 <FormFlowPaymentElement v-if="isChargingPaymentField(field)" :name="field.name" :stripe="loadStripe" />
 ```
 
-`submit()` checks the card, submits the form (the plugin computes the amount and stores the submission as awaiting payment) and confirms the payment, with 3-D Secure in Stripe's modal. `state.payment` and `state.errors[name]` carry the outcome; after a decline the next `submit()` only retries the payment. Props: `appearance`, `locale`, `returnUrl`; the `change` event forwards the element's change event. The same details as the [React docs](../react/README.md#card-payments) apply.
+`submit()` checks the card, submits the form (the plugin computes the amount and stores the submission as awaiting payment) and confirms the payment, with 3-D Secure in Stripe's modal. `state.payment` (with the server's `amount`) and `state.errors[name]` carry the outcome; `processing` is not paid yet. After a decline the next `submit()` only retries the payment, unless the form was edited, which starts a new attempt at the new amount; overlapping `submit()` calls share one submit. Props: `appearance`, `locale`, `returnUrl`; the `change` event forwards the element's change event. The same details as the [React docs](../react/README.md#card-payments) apply.
 
 ## Captcha
 

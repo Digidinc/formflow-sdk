@@ -6,7 +6,9 @@ import { FormFlowError } from './errors';
 import { validateForm } from './validation';
 import type { FormFlowClient } from './client';
 import type { FormSchema, SubmitSuccess } from './types';
+import vectors from './__fixtures__/payment-amount-vectors.json';
 import {
+  checkAmount,
   formatMinorAmount,
   isChargingPaymentField,
   mountPaymentElement,
@@ -122,11 +124,24 @@ describe('payment helpers (parity with the plugin)', () => {
     ).toBe(false);
   });
 
+  it('follows the same Stripe amount vectors as the plugin (UGX, ISK, precision)', () => {
+    for (const [amount, currency, expected] of vectors.amounts as Array<[unknown, string, unknown]>) {
+      expect(checkAmount(amount, currency), `${JSON.stringify(amount)} ${currency}`).toEqual(
+        typeof expected === 'number' ? { minor: expected } : { problem: expected }
+      );
+    }
+    for (const [minor, currency, text] of vectors.format as Array<[number, string, string]>) {
+      expect(formatMinorAmount(minor, currency)).toBe(text);
+    }
+  });
+
   it('converts to minor units like the server', () => {
     expect(toMinorUnits(25, 'usd')).toBe(2500);
     expect(toMinorUnits(0.1 + 0.2, 'usd')).toBe(30);
     expect(toMinorUnits(1500, 'jpy')).toBe(1500);
-    expect(toMinorUnits(1.2345, 'kwd')).toBe(1230);
+    expect(toMinorUnits(1.23, 'kwd')).toBe(1230);
+    expect(toMinorUnits(1.2345, 'kwd')).toBeNull();
+    expect(toMinorUnits(5000, 'ugx')).toBe(500000);
     expect(toMinorUnits(0, 'usd')).toBeNull();
     expect(toMinorUnits('25', 'usd')).toBeNull();
     expect(formatMinorAmount(2500, 'usd')).toBe('25.00 USD');
@@ -209,7 +224,102 @@ describe('store.submit with a card payment', () => {
       expect.objectContaining({ clientSecret: 'pi_1_secret_x', redirect: 'if_required' })
     );
     expect(store.getState().status).toBe('success');
-    expect(store.getState().payment).toEqual({ status: 'succeeded', error: null });
+    expect(store.getState().payment).toEqual({
+      status: 'succeeded',
+      error: null,
+      amount: 2500,
+      currency: 'usd',
+    });
+  });
+
+  it('keeps the client secret inside the store', async () => {
+    const onSubmitSuccess = vi.fn();
+    const stripe = mockStripe();
+    const client = mockClient(async () => success());
+    const store = createFormStore(paymentForm, { client, onSubmitSuccess });
+    store.attachPayment(
+      'pay',
+      await mountPaymentElement(document.createElement('div'), {
+        stripe: stripe.loader,
+        publishableKey: 'pk',
+        currency: 'usd',
+        amount: 2500,
+      })
+    );
+    store.setFieldValue('qty', 2);
+    const { result } = await store.submit();
+    expect(JSON.stringify(result)).not.toContain('secret');
+    expect(JSON.stringify(store.getState())).not.toContain('secret');
+    expect(result?.payment).toEqual({ provider: 'stripe', amount: 2500, currency: 'usd', status: 'paid' });
+    expect(JSON.stringify(onSubmitSuccess.mock.calls)).not.toContain('secret');
+  });
+
+  it('runs one submit and one confirmation when submit is called again meanwhile', async () => {
+    const { store, client, stripe } = await payingStore();
+    const [a, b, c] = await Promise.all([store.submit(), store.submit(), store.submit()]);
+    expect(a).toBe(b);
+    expect(b).toBe(c);
+    expect(client.submit).toHaveBeenCalledTimes(1);
+    expect(stripe.stripe.confirmPayment).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts a new attempt at the fresh server amount when values change after a decline', async () => {
+    let n = 0;
+    const onSubmitSuccess = vi.fn();
+    const stripe = mockStripe({ confirm: [{ error: { message: 'Your card was declined.' } }] });
+    const client = mockClient(async (_slug, payload) => {
+      n += 1;
+      const amount = Math.round(Number(payload.values.total) * 100);
+      return {
+        success: true,
+        message: 'ok',
+        redirectUrl: null,
+        payment: { provider: 'stripe', clientSecret: `pi_${n}_secret`, amount, currency: 'usd', status: 'pending' },
+      } as SubmitSuccess;
+    });
+    const store = createFormStore(paymentForm, { client, onSubmitSuccess });
+    store.attachPayment(
+      'pay',
+      await mountPaymentElement(document.createElement('div'), {
+        stripe: stripe.loader,
+        publishableKey: 'pk',
+        currency: 'usd',
+        amount: 2500,
+      })
+    );
+    store.setFieldValue('qty', 2);
+    expect((await store.submit()).ok).toBe(false);
+    expect(store.getState().payment).toMatchObject({ status: 'failed', amount: 2500 });
+
+    store.setFieldValue('qty', 4); // 50.00 now
+    expect((await store.submit()).ok).toBe(true);
+    expect(client.submit).toHaveBeenCalledTimes(2);
+    const keys = submitCalls(client).map((c) => c[1].paymentKey);
+    expect(keys[0]).not.toBe(keys[1]);
+    expect(stripe.stripe.confirmPayment).toHaveBeenLastCalledWith(
+      expect.objectContaining({ clientSecret: 'pi_2_secret' })
+    );
+    expect(store.getState().payment).toMatchObject({ status: 'succeeded', amount: 5000 });
+    expect(onSubmitSuccess.mock.calls[0][1].qty).toBe(4);
+    expect(onSubmitSuccess.mock.calls[0][0].payment.amount).toBe(5000);
+  });
+
+  it('reports processing as not yet paid', async () => {
+    const { store } = await payingStore({ confirm: [{ paymentIntent: { status: 'processing' } }] });
+    const { result } = await store.submit();
+    expect(result?.payment?.status).toBe('processing');
+    expect(store.getState().payment?.status).toBe('processing');
+  });
+
+  it('fails clearly when a payable form gets no payment back (mixed rollout)', async () => {
+    const { store } = await payingStore({}, async () => ({
+      success: true,
+      message: 'ok',
+      redirectUrl: null,
+    }));
+    const result = await store.submit();
+    expect(result.error?.code).toBe('payment_failed');
+    expect(result.error?.message).toMatch(/no payment was started/);
   });
 
   it('completes after 3-D Secure (confirmPayment resolves once the bank approves)', async () => {
@@ -226,7 +336,12 @@ describe('store.submit with a card payment', () => {
     expect(first.error).toBeInstanceOf(FormFlowError);
     expect(first.error?.code).toBe('payment_failed');
     expect(store.getState().errors.pay).toEqual(['Your card was declined.']);
-    expect(store.getState().payment).toEqual({ status: 'failed', error: 'Your card was declined.' });
+    expect(store.getState().payment).toEqual({
+      status: 'failed',
+      error: 'Your card was declined.',
+      amount: 2500,
+      currency: 'usd',
+    });
 
     const second = await store.submit();
     expect(second.ok).toBe(true);

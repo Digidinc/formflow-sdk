@@ -303,8 +303,12 @@ export type PaymentStatus =
 /** The PaymentIntent of a submission, as the submit response returns it. */
 export interface SubmitPayment {
   provider: 'stripe';
-  /** Lets Stripe.js confirm this one PaymentIntent; not a secret key. */
-  clientSecret: string;
+  /**
+   * Lets Stripe.js confirm this one PaymentIntent. Present in `client.submit`'s
+   * response; the store keeps it internal and removes it from `result`, state
+   * and callbacks.
+   */
+  clientSecret?: string;
   /** Minor units, computed by the server. */
   amount: number;
   currency: string;
