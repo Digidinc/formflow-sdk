@@ -19,6 +19,7 @@
     [5.5, "ugx", "precision"],
     [0.5, "isk", "precision"],
     [0, "usd", "none"],
+    [5.551115123125783e-17, "usd", "none"],
     [null, "usd", "none"],
     ["", "usd", "none"],
     [-1, "usd", "negative"],

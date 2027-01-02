@@ -84,6 +84,8 @@ export function checkAmount(amount: unknown, currency: string): AmountCheck {
   const minor = Math.round(scaled);
   if (Math.abs(scaled - minor) > 1e-6 || minor % step !== 0) return { problem: 'precision' };
   if (minor > MAX_MINOR) return { problem: 'range' };
+  // Float noise from a formula (0.1 + 0.2 - 0.3) rounds to zero: nothing to pay.
+  if (minor === 0) return { problem: 'none' };
   return { minor };
 }
 
