@@ -776,14 +776,19 @@ describe('stores of the same form share one attempt', () => {
     const client = fakePlugin(paid, gate);
     const store = await mounted(client, stripe);
     const running = store.submit();
-    await vi.waitFor(() => expect(client.submit).toHaveBeenCalledTimes(1));
-    const sentKey = submitCalls(client)[0][1].paymentKey as string;
-    const before = JSON.parse(sessionStorage.getItem('formflow:payment:donate') ?? 'null');
-    expect(before).toMatchObject({ key: sentKey, field: 'pay' });
-    expect(before.intent).toBeUndefined();
-    expect(JSON.stringify(before)).not.toContain('50'); // a fingerprint, not the values
-    store.reset(); // while the request runs
-    open();
+    let sentKey = '';
+    try {
+      await vi.waitFor(() => expect(client.submit).toHaveBeenCalledTimes(1));
+      sentKey = submitCalls(client)[0][1].paymentKey as string;
+      const before = JSON.parse(sessionStorage.getItem('formflow:payment:donate') ?? 'null');
+      // Key, field and a fingerprint of the values: no intent yet, no form values.
+      expect(Object.keys(before).sort()).toEqual(['field', 'key', 'values']);
+      expect(before).toMatchObject({ key: sentKey, field: 'pay' });
+      expect(before.values).not.toMatch(/qty|total/);
+      store.reset(); // while the request runs
+    } finally {
+      open(); // never leave the submit hanging for the next test
+    }
     expect((await running).ok).toBe(false); // charged, answer lost
     expect(JSON.parse(sessionStorage.getItem('formflow:payment:donate')!)).toMatchObject({ key: sentKey, intent: 'pi_1' });
     store.setFieldValue('qty', 4);
