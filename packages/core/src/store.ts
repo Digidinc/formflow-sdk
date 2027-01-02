@@ -596,15 +596,19 @@ export function createFormStore(
   /** Idempotency key of the current attempt and the values it was made for. */
   let paymentKey: { key: string; values: string } | null = null;
   /**
-   * A stored submission whose payment is not confirmed yet (e.g. a declined
-   * card), with the values it stored. Editing the form abandons it: the next
-   * submit is a new attempt, charged at the server's new amount.
+   * A stored submission whose payment outcome is not known to be final (a
+   * declined card, or a confirmation whose answer never arrived), with the
+   * values it stored and the attempt key that proves it. Before it is retried
+   * or replaced, the plugin reads its real state from Stripe: it may already
+   * have charged.
    */
   let pendingPayment: {
     response: SubmitSuccess;
     field: string;
     values: string;
     submitted: FormValues;
+    key: string;
+    intent: string;
   } | null = null;
   /** The submit in flight: overlapping calls share it, so one confirmation runs at a time. */
   let inFlight: Promise<SubmitOutcome> | null = null;
@@ -656,7 +660,6 @@ export function createFormStore(
     // One immutable snapshot of what is submitted and priced.
     const values = state.values;
     const current = snapshot(values);
-    if (pendingPayment && pendingPayment.values !== current) pendingPayment = null;
     if (paymentKey && paymentKey.values !== current) paymentKey = null;
 
     setState({
@@ -668,13 +671,68 @@ export function createFormStore(
       uploadProgress: null,
     });
 
-    const field = pendingPayment
-      ? getField(pendingPayment.field)
-      : schema.fields.find(
-          (f) => isChargingPaymentField(f) && state.visibleFieldNames.includes(f.name)
-        );
-    const controller = field ? paymentControllers.get(field.name) : undefined;
     try {
+      if (pendingPayment) {
+        // Never start or repeat a payment while the earlier one might have
+        // charged: ask the plugin for its real state first. When the form was
+        // edited, the plugin also cancels it if it can still be canceled.
+        const earlier = pendingPayment;
+        const changed = earlier.values !== current;
+        let check: { status: string; amount: number; currency: string };
+        try {
+          if (!client.checkPayment) throw new Error('unsupported');
+          check = await client.checkPayment(schema.slug, {
+            paymentIntent: earlier.intent,
+            paymentKey: earlier.key,
+            cancel: changed,
+          });
+        } catch {
+          throw paymentFailure(
+            earlier.field,
+            'We could not check your earlier payment. Please try again.'
+          );
+        }
+        if (['paid', 'processing', 'partially_refunded', 'refunded'].includes(check.status)) {
+          // The earlier attempt went through (its answer was lost): that is the payment.
+          const { clientSecret: _secret, ...info } = earlier.response.payment!;
+          const status = check.status === 'processing' ? 'processing' : 'paid';
+          const result: SubmitSuccess = { ...earlier.response, payment: { ...info, status } };
+          pendingPayment = null;
+          paymentKey = null;
+          setState({
+            status: 'success',
+            isSubmitting: false,
+            result,
+            submitError: null,
+            uploadProgress: null,
+            resumeToken: null,
+            payment: {
+              status: status === 'paid' ? 'succeeded' : 'processing',
+              error: null,
+              amount: check.amount,
+              currency: check.currency,
+            },
+          });
+          options.onSubmitSuccess?.(result, earlier.submitted);
+          return { ok: true, result };
+        }
+        if (check.status === 'canceled') {
+          pendingPayment = null; // it can never charge now: a new attempt follows
+        } else if (changed) {
+          throw paymentFailure(
+            earlier.field,
+            'Your earlier payment could not be released yet. Please try again.'
+          );
+        }
+        // Unchanged and still payable: confirm the same PaymentIntent again.
+      }
+
+      const field = pendingPayment
+        ? getField(pendingPayment.field)
+        : schema.fields.find(
+            (f) => isChargingPaymentField(f) && state.visibleFieldNames.includes(f.name)
+          );
+      const controller = field ? paymentControllers.get(field.name) : undefined;
       // Check the card first (before anything is stored), as Stripe requires.
       let prepared = false;
       const prepare = async () => {
@@ -731,7 +789,14 @@ export function createFormStore(
         const priced = { amount: info.amount, currency: info.currency };
         let status = info.status;
         if (status !== 'paid' && status !== 'processing') {
-          pendingPayment = { response, field: field.name, values: current, submitted };
+          pendingPayment = {
+            response,
+            field: field.name,
+            values: current,
+            submitted,
+            key: paymentKey?.key ?? pendingPayment?.key ?? '',
+            intent: (clientSecret ?? '').split('_secret_')[0],
+          };
           if (!prepared) await prepare();
           const { [field.name]: _previous, ...errors } = state.errors;
           setState({ payment: { status: 'confirming', error: null, ...priced }, errors });
