@@ -239,6 +239,19 @@ describe('@formflowjs/react layout blocks', () => {
     expect(order.slice(-2)).toEqual(['P', 'H4']);
   });
 
+  it('renders object labels and content as empty text instead of throwing', () => {
+    const obj = { evil: 1 } as unknown as string;
+    const { container } = render(
+      <div>
+        <FormFlowLayoutBlock field={field({ type: 'heading', name: 'h', label: obj })} />
+        <FormFlowLayoutBlock
+          field={field({ type: 'paragraph', name: 'p', label: 'Fallback', attributes: { content: obj } })}
+        />
+      </div>
+    );
+    expect(container.innerHTML).toBe('<div><h2></h2><p>Fallback</p></div>');
+  });
+
   it('renders nothing for an input field', () => {
     const { container } = render(<FormFlowLayoutBlock field={freeFieldsForm.fields[1]} />);
     expect(container.innerHTML).toBe('');

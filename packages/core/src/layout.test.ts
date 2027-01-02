@@ -76,3 +76,68 @@ describe('store layout blocks', () => {
     expect(Object.keys(data.json ?? {}).sort()).toEqual(['email', 'plan']);
   });
 });
+
+describe('layout blocks never enter state or drafts', () => {
+  it('ignores layout names in initial values, setters, reset and drafts', async () => {
+    const savePartial = vi.fn(async () => ({ resumeToken: 't', expiresAt: null }));
+    const loadPartial = vi.fn(async () => ({ data: { plan: 'pro', h_intro: 'x', p_note: { a: 1 } } }));
+    const store = createFormStore(layoutForm, {
+      client: { ...client(), savePartial, loadPartial } as unknown as FormFlowClient,
+      initialValues: { email: 'a@b.co', h_intro: 'seed', d: 1 },
+    });
+    const keys = () => Object.keys(store.getState().values).sort();
+    expect(keys()).toEqual(['email', 'plan']);
+
+    store.setFieldValue('h_pro', 'x');
+    store.setValues({ p_note: 'y', plan: 'free' });
+    store.setFieldTouched('h_intro');
+    store.setFieldError('d', ['nope']);
+    const s = store.getState();
+    expect(keys()).toEqual(['email', 'plan']);
+    expect(Object.keys(s.dirty)).toEqual(['plan']);
+    expect(s.touched).toEqual({});
+    expect(s.errors).toEqual({});
+
+    await store.loadPartial('t');
+    expect(keys()).toEqual(['email', 'plan']);
+    await store.savePartial();
+    expect(Object.keys((savePartial.mock.calls[0] as unknown[])[1] as object).sort()).toEqual([
+      'email',
+      'plan',
+    ]);
+
+    store.reset({ h_intro: 'x', plan: 'p' });
+    expect(keys()).toEqual(['email', 'plan']);
+  });
+
+  it('keeps an input whose name collides with a layout block', () => {
+    const schema = {
+      ...layoutForm,
+      fields: [...layoutForm.fields, field({ type: 'text', name: 'h_intro', label: 'Dup', order: 9 })],
+    };
+    const store = createFormStore(schema, { client: client() });
+    store.setFieldValue('h_intro', 'kept');
+    expect(store.getState().values.h_intro).toBe('kept');
+  });
+});
+
+describe('getLayoutContent with non-string data', () => {
+  it('drops object labels and content', () => {
+    const obj = { evil: 1 } as unknown as string;
+    expect(getLayoutContent(field({ type: 'heading', name: 'h', label: obj }))).toEqual({
+      type: 'heading',
+      level: 'h2',
+      text: '',
+    });
+    expect(
+      getLayoutContent(
+        field({ type: 'paragraph', name: 'p', label: obj, attributes: { content: obj } })
+      )
+    ).toEqual({ type: 'paragraph', text: '' });
+    expect(
+      getLayoutContent(
+        field({ type: 'paragraph', name: 'p', label: 'Label', attributes: { content: obj } })
+      )
+    ).toEqual({ type: 'paragraph', text: 'Label' });
+  });
+});

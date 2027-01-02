@@ -316,4 +316,20 @@ describe('@formflowjs/vue layout blocks', () => {
     expect(order[0]).toBe('H3');
     expect(order.slice(-2)).toEqual(['P', 'HR']);
   });
+
+  it('renders object labels and content as empty text, not as element props', () => {
+    const obj = { evil: 1 } as unknown as string;
+    const { container } = render(
+      defineComponent({
+        setup: () => () =>
+          h('div', [
+            h(FormFlowLayoutBlock, { field: field({ type: 'heading', name: 'h', label: obj }) }),
+            h(FormFlowLayoutBlock, {
+              field: field({ type: 'paragraph', name: 'p', label: 'Fallback', attributes: { content: obj } }),
+            }),
+          ]),
+      })
+    );
+    expect(container.innerHTML).toBe('<div><h2></h2><p>Fallback</p></div>');
+  });
 });

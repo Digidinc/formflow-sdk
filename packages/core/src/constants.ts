@@ -90,6 +90,9 @@ export type LayoutContent =
  * shows `attributes.content`, falling back to its label (as with plugin
  * versions that did not send `attributes`).
  */
+/** Strings only: an object label or content from a hand-edited schema becomes `''`. */
+const asText = (value: unknown): string => (typeof value === 'string' ? value : '');
+
 export function getLayoutContent(
   field: Pick<FormField, 'type' | 'label' | 'attributes'>
 ): LayoutContent | null {
@@ -98,14 +101,14 @@ export function getLayoutContent(
     return {
       type: 'heading',
       level: level && (HEADING_LEVELS as readonly string[]).includes(level) ? level : 'h2',
-      text: field.label ?? '',
+      text: asText(field.label),
     };
   }
   if (field.type === 'paragraph') {
     const content = field.attributes?.content;
     return {
       type: 'paragraph',
-      text: typeof content === 'string' && content !== '' ? content : (field.label ?? ''),
+      text: asText(content) || asText(field.label),
     };
   }
   if (field.type === 'divider') return { type: 'divider' };

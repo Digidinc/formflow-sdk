@@ -187,6 +187,24 @@ export function createFormStore(
   // ---- captcha tokens (kept outside `state`; folded into the submit body) ----
   const captchaTokens: CaptchaTokens = {};
 
+  // ---- layout blocks carry no value: their names never enter values, touched,
+  // dirty, errors or draft payloads (unless an input shares the name) ----
+  const inputNames = new Set(
+    schema.fields.filter((f) => !isLayoutField(f.type)).map((f) => f.name)
+  );
+  const layoutNames = new Set(
+    schema.fields
+      .filter((f) => isLayoutField(f.type) && !inputNames.has(f.name))
+      .map((f) => f.name)
+  );
+  function withoutLayoutKeys(values: FormValues | undefined): FormValues {
+    const clean: FormValues = {};
+    for (const [key, value] of Object.entries(values ?? {})) {
+      if (!layoutNames.has(key)) clean[key] = value;
+    }
+    return clean;
+  }
+
   // ---- initial values: schema defaults overlaid with caller-provided values ----
   function buildInitialValues(seed?: FormValues): FormValues {
     const values: FormValues = {};
@@ -194,7 +212,7 @@ export function createFormStore(
       if (isLayoutField(field.type)) continue;
       values[field.name] = defaultValueFor(field);
     }
-    return { ...values, ...(seed ?? {}) };
+    return { ...values, ...withoutLayoutKeys(seed) };
   }
 
   // ---- subscribers ----
@@ -310,6 +328,7 @@ export function createFormStore(
   }
 
   function setFieldValue(name: string, value: unknown): void {
+    if (layoutNames.has(name)) return;
     const nextValues = { ...state.values, [name]: value };
     const nextDirty = { ...state.dirty, [name]: true };
 
@@ -327,7 +346,8 @@ export function createFormStore(
     }
   }
 
-  function setValues(values: FormValues): void {
+  function setValues(input: FormValues): void {
+    const values = withoutLayoutKeys(input);
     const nextValues = { ...state.values, ...values };
     const nextDirty = { ...state.dirty };
     for (const key of Object.keys(values)) nextDirty[key] = true;
@@ -336,6 +356,7 @@ export function createFormStore(
   }
 
   function setFieldTouched(name: string, touched = true): void {
+    if (layoutNames.has(name)) return;
     setState({ touched: { ...state.touched, [name]: touched } });
     if (touched) trackStartOnce();
     // Validate on blur when configured (or re-validate an errored field).
@@ -346,6 +367,7 @@ export function createFormStore(
   }
 
   function setFieldError(name: string, errors: string[] | null): void {
+    if (layoutNames.has(name)) return;
     const nextErrors = { ...state.errors };
     if (errors && errors.length > 0) {
       nextErrors[name] = errors;
@@ -583,7 +605,7 @@ export function createFormStore(
   }
 
   async function savePartial(): Promise<PartialSaveResult> {
-    const result = await client.savePartial(schema.slug, state.values, {
+    const result = await client.savePartial(schema.slug, withoutLayoutKeys(state.values), {
       resumeToken: state.resumeToken ?? undefined,
     });
     setState({ resumeToken: result.resumeToken });
@@ -592,7 +614,7 @@ export function createFormStore(
 
   async function loadPartial(resumeToken: string): Promise<PartialResumeResult> {
     const result = await client.loadPartial(schema.slug, resumeToken);
-    const nextValues = { ...state.values, ...result.data };
+    const nextValues = { ...state.values, ...withoutLayoutKeys(result.data) };
     applyValueChange(nextValues, { resumeToken });
     return result;
   }
