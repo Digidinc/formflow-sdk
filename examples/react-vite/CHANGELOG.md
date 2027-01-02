@@ -1,5 +1,12 @@
 # @formflowjs/example-react-vite
 
+## 0.0.11
+
+### Patch Changes
+
+- Updated dependencies [e0a737b]
+  - @formflowjs/react@1.4.0
+
 ## 0.0.10
 
 ### Patch Changes
