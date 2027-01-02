@@ -1,5 +1,12 @@
 # @formflowjs/example-vue-vite
 
+## 0.0.11
+
+### Patch Changes
+
+- Updated dependencies [e0a737b]
+  - @formflowjs/vue@1.4.0
+
 ## 0.0.10
 
 ### Patch Changes
