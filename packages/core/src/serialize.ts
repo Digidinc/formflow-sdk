@@ -17,6 +17,7 @@ import {
   DEFAULT_HONEYPOT_FIELD,
   RESUME_TOKEN_FIELD,
   STEP_INDICATOR_FIELD,
+  ADDRESS_PINS_FIELD,
 } from './constants';
 import { hasAddressPin } from './address';
 import { partitionFieldsByVisibility } from './conditional';
@@ -182,11 +183,12 @@ export function buildSubmitData(
       continue;
     }
 
-    // Multipart is text-only: send a pinned address (text + map pin) as JSON,
-    // which the plugin parses back. Unpinned values keep their legacy text form,
+    // Multipart is text-only: send a pinned address (text + map pin) as JSON and
+    // mark it in ADDRESS_PINS_FIELD, so the plugin parses exactly that back. Unpinned values keep their legacy text form,
     // the same text released plugins read.
     if (field.type === 'address' && hasAddressPin(value)) {
       formData.append(field.name, JSON.stringify(value));
+      formData.append(ADDRESS_PINS_FIELD, field.name);
       continue;
     }
 

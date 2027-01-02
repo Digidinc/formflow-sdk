@@ -10,6 +10,7 @@ import {
   mountAddressMap,
   setAddressLocation,
   setAddressText,
+  setAddressPin,
   validateFieldType,
   evaluateConditional,
   partitionFieldsByVisibility,
@@ -153,6 +154,7 @@ describe('multipart forms read a pinned address as the object the plugin decodes
     expect(data.isMultipart).toBe(true);
     if (data.isMultipart) {
       expect(JSON.parse(String(data.formData.get('where')))).toEqual(pinned);
+      expect(data.formData.getAll('_addressPins')).toEqual(['where']);
       expect(data.formData.get('note')).toBe('ring twice');
     }
   });
@@ -168,6 +170,13 @@ describe('multipart forms read a pinned address as the object the plugin decodes
     if (data.isMultipart) {
       expect(data.formData.get('where')).toBe('[object Object]');
       expect(data.formData.has('note')).toBe(false);
+      expect(data.formData.has('_addressPins')).toBe(false);
+    }
+    // JSON-shaped text typed into the field is plain text: no marker, so the plugin never decodes it.
+    const typed = buildSubmitData(form, { where: '{"street":"1 Main St"}', note: 'x' });
+    if (typed.isMultipart) {
+      expect(typed.formData.get('where')).toBe('{"street":"1 Main St"}');
+      expect(typed.formData.has('_addressPins')).toBe(false);
     }
   });
 });
@@ -263,6 +272,43 @@ describe('geocode', () => {
     release[0](answer(3));
     expect(await older).toBe('stale');
     expect(store.getState().values.where).toEqual({ address: 'New Street', lat: 2, lng: 2 });
+  });
+
+  it('ignores a late answer after any manual pin action, even one that ends where it started', async () => {
+    let release: Array<(r: Response) => void> = [];
+    const fetch = vi.fn((url: string) =>
+      String(url).includes('/geocode')
+        ? new Promise<Response>((resolve) => release.push(resolve))
+        : Promise.resolve(new Response(null, { status: 204 }))
+    );
+    const store = createFormStore(mapForm, { client: createFormFlowClient({ baseUrl: '', fetch: fetch as any }) });
+    const answer = () =>
+      new Response(JSON.stringify({ data: [{ label: 'x', lat: 9, lng: 9 }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+
+    // Place and then remove a pin during one search: the value is back to plain text.
+    store.setFieldValue('where', '1 Main St');
+    const search = findAddressOnMap(store, 'where');
+    await settle();
+    setAddressPin(store, 'where', { lat: 1, lng: 1 });
+    setAddressPin(store, 'where', null);
+    release[0](answer());
+    expect(await search).toBe('stale');
+    expect(store.getState().values.where).toBe('1 Main St');
+
+    // Drag away and back to the same spot during a search.
+    setAddressPin(store, 'where', { lat: 2, lng: 2 });
+    release = [];
+    const again = findAddressOnMap(store, 'where');
+    await settle();
+    setAddressPin(store, 'where', { lat: 3, lng: 3 });
+    setAddressPin(store, 'where', { lat: 2, lng: 2 });
+    release[0](answer());
+    expect(await again).toBe('stale');
+    expect(store.getState().values.where).toEqual({ address: '1 Main St', lat: 2, lng: 2 });
   });
 
   it('ignores a late answer after the pin was placed, dragged or removed by hand', async () => {

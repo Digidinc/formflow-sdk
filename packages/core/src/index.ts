@@ -58,6 +58,7 @@ export type {
 export {
   DEFAULT_API_PREFIX,
   STEP_INDICATOR_FIELD,
+  ADDRESS_PINS_FIELD,
   RESUME_TOKEN_FIELD,
   DEFAULT_HONEYPOT_FIELD,
   CAPTCHA_TOKEN_FIELD,
@@ -94,6 +95,7 @@ export {
 /* ---- address map ---- */
 export {
   hasAddressMap,
+  hasAddressPin,
   getAddressLocation,
   getAddressText,
   setAddressText,
@@ -102,6 +104,7 @@ export {
 export {
   mountAddressMap,
   findAddressOnMap,
+  setAddressPin,
   type MountAddressMapOptions,
   type LeafletLoader,
   type AddressMapHandle,

@@ -23,6 +23,7 @@ import type {
 import {
   fieldFormula,
   getAddressText,
+  hasAddressPin,
   isChoiceField,
   isMultiValueField,
   setAddressText,
@@ -170,8 +171,10 @@ export function useFormFlowField(name: string): UseFormFlowFieldReturn {
   return useMemo<UseFormFlowFieldReturn>(() => {
     // An address may carry a map pin ({ address, lat, lng }); text controls edit
     // only its text and keep the pin.
+    // Only a pinned value gets the text view; anything else passes through as in 1.4.0.
     const isAddress = field.type === 'address';
-    const textValue = isAddress
+    const textValue =
+      isAddress && hasAddressPin(value)
       ? getAddressText(value)
       : value === undefined || value === null
         ? ''
@@ -181,7 +184,9 @@ export function useFormFlowField(name: string): UseFormFlowFieldReturn {
     ) =>
       store.setFieldValue(
         name,
-        isAddress ? setAddressText(store.getState().values[name], e.target.value) : e.target.value
+        isAddress && hasAddressPin(store.getState().values[name])
+          ? setAddressText(store.getState().values[name], e.target.value)
+          : e.target.value
       );
     const onBlur = (
       _e: FocusEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>

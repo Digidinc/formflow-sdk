@@ -19,7 +19,7 @@ import {
   findAddressOnMap,
   getAddressLocation,
   mountAddressMap,
-  setAddressLocation,
+  setAddressPin,
   type AddressMapHandle,
   type FindAddressResult,
   type LeafletLoader,
@@ -93,8 +93,7 @@ export function FormFlowAddressMap({
       attribution: credit,
       location: getAddressLocation(store.getState().values[name]),
       pinLabel: labels.pin,
-      onChange: (next) =>
-        store.setFieldValue(name, setAddressLocation(store.getState().values[name], next)),
+      onChange: (next) => setAddressPin(store, name, next),
     }).then((mounted) => {
       if (cancelled) return mounted.destroy();
       handle.current = mounted;
@@ -146,7 +145,7 @@ export function FormFlowAddressMap({
       {location ? (
         <button
           type="button"
-          onClick={() => store.setFieldValue(name, setAddressLocation(state.values[name], null))}
+          onClick={() => setAddressPin(store, name, null)}
         >
           {labels.clear}
         </button>

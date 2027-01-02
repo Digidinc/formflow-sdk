@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createFormFlowClient, type FormSchema } from '@formflowjs/core';
 import { FormFlowAddressMap, FormFlowField, FormFlowProvider } from './index';
 import { field } from './__fixtures__/forms';
@@ -65,6 +65,28 @@ function Form({ form, fetch }: { form: FormSchema; fetch?: typeof globalThis.fet
 }
 
 const value = () => JSON.parse(screen.getByTestId('value').textContent || 'null');
+
+describe('address prop getters', () => {
+  it('hand a stored structured value to a custom input unchanged, like 1.4.0', () => {
+    let props: { value: unknown; onChange: (e: unknown) => void } | null = null;
+    let set: ((v: unknown) => void) | null = null;
+    render(
+      <FormFlowProvider form={schema(false)} options={{ client: createFormFlowClient({ baseUrl: '', fetch: vi.fn() as any }) }}>
+        <FormFlowField name="where">
+          {(f) => {
+            props = f.getInputProps() as any;
+            set = f.setValue;
+            return <pre data-testid="value">{JSON.stringify(f.value)}</pre>;
+          }}
+        </FormFlowField>
+      </FormFlowProvider>
+    );
+    act(() => set!({ street: '1 Main St', city: 'Springfield' }));
+    expect(props!.value).toEqual({ street: '1 Main St', city: 'Springfield' });
+    act(() => props!.onChange({ target: { value: 'typed' } }));
+    expect(value()).toBe('typed');
+  });
+});
 
 describe('<FormFlowAddressMap>', () => {
   it('renders nothing for forms without map settings', () => {

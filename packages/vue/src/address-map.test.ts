@@ -64,6 +64,11 @@ describe('address prop getters', () => {
         city: 'Springfield',
       })
     );
+    // A stored structured value is handed to the custom input as-is (not ''), like 1.4.0,
+    // and a string update replaces it, like 1.4.0.
+    expect(props.inputProps.value.value).toEqual({ street: '1 Main St', city: 'Springfield' });
+    props.inputProps.value['onUpdate:value']('typed');
+    await waitFor(() => expect(JSON.parse(view.getByTestId('value').textContent || 'null')).toBe('typed'));
     // Text still edits only the address text of a pinned value.
     props.inputProps.value['onUpdate:value']({ address: 'a', lat: 1, lng: 2 });
     await waitFor(() => expect(view.getByTestId('value').textContent).toContain('"lat":1'));

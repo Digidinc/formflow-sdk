@@ -28,7 +28,7 @@ import {
   findAddressOnMap,
   getAddressLocation,
   mountAddressMap,
-  setAddressLocation,
+  setAddressPin,
   type AddressMapHandle,
   type FindAddressResult,
   type LeafletLoader,
@@ -102,7 +102,7 @@ export const FormFlowAddressMap = defineComponent({
           attribution: props.attribution ?? settings?.attribution ?? '',
           location: getAddressLocation(current()),
           pinLabel: labels.value.pin,
-          onChange: (next) => store.setFieldValue(props.name, setAddressLocation(current(), next)),
+          onChange: (next) => setAddressPin(store, props.name, next),
         });
       } catch (error) {
         // e.g. the optional `leaflet` peer is not installed: fall back to the button.
@@ -146,7 +146,7 @@ export const FormFlowAddressMap = defineComponent({
               'button',
               {
                 type: 'button',
-                onClick: () => store.setFieldValue(props.name, setAddressLocation(current(), null)),
+                onClick: () => setAddressPin(store, props.name, null),
               },
               labels.value.clear
             )

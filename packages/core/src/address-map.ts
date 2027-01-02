@@ -160,11 +160,9 @@ export async function findAddressOnMap(
   const query = searchText(store.getState().values[name]);
   if (query.length < 3) return 'not_found';
   const pinAtStart = JSON.stringify(getAddressLocation(store.getState().values[name]));
-  const ticket = (searches.get(store)?.get(name) ?? 0) + 1;
-  if (!searches.has(store)) searches.set(store, new Map());
-  searches.get(store)!.set(name, ticket);
-  // Still the latest search, for the same text, with the pin untouched (no
-  // manual placement, drag or removal) since it started.
+  const ticket = nextToken(store, name);
+  // No newer search and no manual pin action (placement, drag or removal, see
+  // setAddressPin) since it started, the same text, and the same pin.
   const current = () => {
     const value = store.getState().values[name];
     return (
@@ -186,5 +184,28 @@ export async function findAddressOnMap(
   }
 }
 
-/** Latest search per store and field, to drop out-of-order responses. */
+/**
+ * Per store and field, a counter bumped by every search and every manual pin
+ * action, so a search can tell that anything happened since it started.
+ */
 const searches = new WeakMap<FormFlowStore, Map<string, number>>();
+
+function nextToken(store: FormFlowStore, name: string): number {
+  if (!searches.has(store)) searches.set(store, new Map());
+  const token = (searches.get(store)!.get(name) ?? 0) + 1;
+  searches.get(store)!.set(name, token);
+  return token;
+}
+
+/**
+ * Place, move or (with `null`) remove the pin by hand. Any search still in
+ * flight for this field is then ignored, even if the pin ends up where it was.
+ */
+export function setAddressPin(
+  store: FormFlowStore,
+  name: string,
+  location: AddressLocation | null
+): void {
+  nextToken(store, name);
+  store.setFieldValue(name, setAddressLocation(store.getState().values[name], location));
+}

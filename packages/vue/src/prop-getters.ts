@@ -10,6 +10,7 @@
 import {
   fieldFormula,
   getAddressText,
+  hasAddressPin,
   isChoiceField,
   isMultiValueField,
   setAddressText,
@@ -108,14 +109,15 @@ export function inputProps(
   // An address may carry a map pin ({ address, lat, lng }); text controls edit
   // only its text and keep the pin.
   const isAddress = field.type === 'address';
-  // Only text edits the address text; a structured value from a custom input
-  // (e.g. { street, city } via v-model) passes through unchanged.
+  // Only a pinned value gets the text view; anything else (a string, or a stored
+  // structured { street, city } from a custom input) passes through as in 1.4.0.
+  const pinned = isAddress && hasAddressPin(status.value);
   const setText = (text: unknown) =>
-    handlers.setValue(isAddress && typeof text === 'string' ? setAddressText(status.value, text) : text);
+    handlers.setValue(pinned && typeof text === 'string' ? setAddressText(status.value, text) : text);
   return {
     id: ids.inputId,
     name: field.name,
-    value: isAddress ? getAddressText(status.value) : status.value ?? (multi ? [] : ''),
+    value: pinned ? getAddressText(status.value) : status.value ?? (multi ? [] : ''),
     required: field.required || undefined,
     'aria-required': field.required || undefined,
     'aria-invalid': status.invalid || undefined,

@@ -13,6 +13,12 @@ export const DEFAULT_API_PREFIX = '/api/formflow';
 /** Body field that switches the submit endpoint to per-step validate-only mode. */
 export const STEP_INDICATOR_FIELD = '_step';
 
+/**
+ * Multipart field naming each address field sent as JSON because it carries a
+ * map pin. The plugin decodes only those; any other text reads as before.
+ */
+export const ADDRESS_PINS_FIELD = '_addressPins';
+
 /** Body field that updates an existing save-and-resume draft. */
 export const RESUME_TOKEN_FIELD = '_resumeToken';
 
