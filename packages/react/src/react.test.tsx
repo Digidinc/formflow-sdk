@@ -257,3 +257,43 @@ describe('@formflowjs/react layout blocks', () => {
     expect(container.innerHTML).toBe('');
   });
 });
+
+describe('@formflowjs/react calculated fields', () => {
+  const schema = {
+    ...freeFieldsForm,
+    fields: [
+      field({ type: 'number', name: 'qty', label: 'Qty', order: 0 }),
+      field({ type: 'number', name: 'price', label: 'Price', order: 1 }),
+      field({
+        type: 'calculated',
+        name: 'total',
+        label: 'Total',
+        order: 2,
+        attributes: { formula: 'qty * price' },
+      }),
+      field({ type: 'calculated', name: 'legacy', label: 'Legacy', order: 3 }),
+    ],
+  };
+
+  it('shows the formula result live in a read-only input', () => {
+    const store = createFormStore(schema, { client: mockClient() });
+    render(
+      <FormFlowProvider store={store}>
+        {['qty', 'price', 'total', 'legacy'].map((name) => (
+          <FormFlowField
+            key={name}
+            name={name}
+            render={(f) => <input aria-label={name} {...f.getInputProps()} />}
+          />
+        ))}
+      </FormFlowProvider>
+    );
+    const total = screen.getByLabelText('total') as HTMLInputElement;
+    expect(total.readOnly).toBe(true);
+    expect((screen.getByLabelText('legacy') as HTMLInputElement).readOnly).toBe(false);
+    expect(total.value).toBe('0');
+    fireEvent.change(screen.getByLabelText('qty'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('price'), { target: { value: '2.5' } });
+    expect(total.value).toBe('7.5');
+  });
+});

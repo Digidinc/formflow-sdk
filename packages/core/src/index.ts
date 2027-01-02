@@ -77,6 +77,9 @@ export {
   fieldTierForType,
 } from './constants';
 
+/* ---- calculated-field formulas ---- */
+export { fieldFormula, parseFormula, evaluateFormula } from './formula';
+
 /* ---- conditional logic ---- */
 export {
   isEmptyValue,

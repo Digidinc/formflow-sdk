@@ -8,6 +8,7 @@
  */
 
 import {
+  fieldFormula,
   isChoiceField,
   isMultiValueField,
   type FormField,
@@ -110,6 +111,8 @@ export function inputProps(
     'aria-required': field.required || undefined,
     'aria-invalid': status.invalid || undefined,
     'aria-describedby': describedBy(field, ids, status.invalid),
+    // A calculated field with a formula is computed by the store: read-only.
+    readonly: fieldFormula(field) ? true : undefined,
     ...stateData(status),
     // Native two-way binding helpers. `onUpdate:value` supports `v-model="..."`
     // on custom inputs; consumers can ignore these and wire their own.

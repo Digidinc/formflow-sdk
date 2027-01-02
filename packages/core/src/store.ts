@@ -25,6 +25,7 @@ import type {
 } from './types';
 import { DEFAULT_HONEYPOT_FIELD, isLayoutField } from './constants';
 import { partitionFieldsByVisibility } from './conditional';
+import { resolveFormulas } from './formula';
 import {
   validateFields,
   validateFiles,
@@ -224,7 +225,24 @@ export function createFormStore(
   // ---- state ----
   let state: FormFlowState = makeInitialState(buildInitialValues(options.initialValues));
 
-  function makeInitialState(values: FormValues): FormFlowState {
+  /**
+   * Set every calculated field that has a formula to its live result ('' for
+   * "no value"). Formula fields are read-only: the app cannot override them.
+   */
+  function withFormulas(values: FormValues): FormValues {
+    const results = resolveFormulas(
+      schema.fields,
+      values,
+      (fields, current) => partitionFieldsByVisibility(fields, current).visible
+    );
+    if (results.size === 0) return values;
+    const next = { ...values };
+    for (const [name, result] of results) next[name] = result ?? '';
+    return next;
+  }
+
+  function makeInitialState(seed: FormValues): FormFlowState {
+    const values = withFormulas(seed);
     return {
       values,
       errors: {},
@@ -312,7 +330,8 @@ export function createFormStore(
    * Recompute visibility after a value change and DROP the errors of any field
    * that just became hidden (a hidden field enforces nothing).
    */
-  function applyValueChange(nextValues: FormValues, patch: Partial<FormFlowState>): void {
+  function applyValueChange(changedValues: FormValues, patch: Partial<FormFlowState>): void {
+    const nextValues = withFormulas(changedValues);
     const nextVisible = computeVisibleFieldNames(nextValues);
     const visibleSet = new Set(nextVisible);
     const nextErrors: FormErrors = {};

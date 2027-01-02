@@ -152,13 +152,14 @@ export interface FormField {
   conditional?: ConditionalRule;
   validation: ValidationRule[];
   /**
-   * Free-form per-type extras. Only `heading` ({ level }) and `paragraph`
-   * ({ content }) are currently produced by the builder, and they are not
-   * always exposed by the public schema — treat as forward-compatible.
+   * Free-form per-type extras: `heading` ({ level }), `paragraph` ({ content })
+   * and `calculated` ({ formula }, plugin 1.8.0+). Older plugins may not send
+   * them — treat as forward-compatible.
    */
   attributes?: Record<string, unknown> & {
     level?: 'h1' | 'h2' | 'h3' | 'h4';
     content?: string;
+    formula?: string;
   };
 }
 

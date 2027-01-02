@@ -393,7 +393,7 @@ export function validateFieldType(
     }
 
     case 'calculated': {
-      // Read-only value computed server-side; accept any non-null value.
+      // A live formula result (the server recomputes it) or an app-set value.
       break;
     }
 

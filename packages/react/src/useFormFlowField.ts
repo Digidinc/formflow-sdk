@@ -21,6 +21,7 @@ import type {
   TextareaHTMLAttributes,
 } from 'react';
 import {
+  fieldFormula,
   isChoiceField,
   isMultiValueField,
   type FormField,
@@ -184,10 +185,14 @@ export function useFormFlowField(name: string): UseFormFlowFieldReturn {
       ...dataAttrs,
     } as const;
 
+    // A calculated field with a formula is computed by the store: read-only.
+    const readOnly = fieldFormula(field) ? true : undefined;
+
     const getInputProps = (overrides?: Partial<InputProps>): InputProps => ({
       ...commonControlProps,
       value: value === undefined || value === null ? '' : (value as string | number),
       onChange: onTextChange,
+      readOnly,
       ...overrides,
     });
 
@@ -195,6 +200,7 @@ export function useFormFlowField(name: string): UseFormFlowFieldReturn {
       ...commonControlProps,
       value: value === undefined || value === null ? '' : (value as string | number),
       onChange: onTextChange,
+      readOnly,
       ...overrides,
     });
 

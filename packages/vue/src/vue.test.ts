@@ -333,3 +333,43 @@ describe('@formflowjs/vue layout blocks', () => {
     expect(container.innerHTML).toBe('<div><h2></h2><p>Fallback</p></div>');
   });
 });
+
+describe('@formflowjs/vue calculated fields', () => {
+  const schema: FormSchema = {
+    ...freeFieldsForm,
+    fields: [
+      field({ type: 'number', name: 'qty', label: 'Qty', order: 0 }),
+      field({ type: 'number', name: 'price', label: 'Price', order: 1 }),
+      field({
+        type: 'calculated',
+        name: 'total',
+        label: 'Total',
+        order: 2,
+        attributes: { formula: 'qty * price' },
+      }),
+      field({ type: 'calculated', name: 'legacy', label: 'Legacy', order: 3 }),
+    ],
+  };
+
+  it('shows the formula result live in a read-only input', async () => {
+    const client = { submit: vi.fn() } as unknown as FormFlowClient;
+    const inputs = ['qty', 'price', 'total', 'legacy'].map((name) =>
+      h(FormFlowField, { name }, {
+        default: (f: { inputProps: { value: Record<string, unknown> } }) =>
+          h('input', { 'aria-label': name, ...f.inputProps.value }),
+      })
+    );
+    const Root = defineComponent({
+      setup: () => () =>
+        h(FormFlow, { form: schema, options: { client } }, { default: () => inputs }),
+    });
+    const { getByLabelText } = render(Root);
+    const total = getByLabelText('total') as HTMLInputElement;
+    expect(total.readOnly).toBe(true);
+    expect((getByLabelText('legacy') as HTMLInputElement).readOnly).toBe(false);
+    expect(total.value).toBe('0');
+    await fireEvent.update(getByLabelText('qty'), '3');
+    await fireEvent.update(getByLabelText('price'), '2.5');
+    expect(total.value).toBe('7.5');
+  });
+});
