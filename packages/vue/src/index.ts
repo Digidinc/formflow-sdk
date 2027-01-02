@@ -37,6 +37,11 @@ export { FormFlowField } from './FormFlowField';
 export { FormFlowStep, type FormFlowStepSlot } from './FormFlowStep';
 export { FormFlowHoneypot } from './FormFlowHoneypot';
 export { FormFlowLayoutBlock } from './FormFlowLayoutBlock';
+export {
+  FormFlowAddressMap,
+  DEFAULT_ADDRESS_MAP_LABELS,
+  type AddressMapLabels,
+} from './FormFlowAddressMap';
 
 /* ---- composables ---- */
 export {

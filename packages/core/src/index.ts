@@ -35,6 +35,9 @@ export type {
   PublicSpamConfig,
   FormSettings,
   FormSchema,
+  PublicMapConfig,
+  AddressLocation,
+  GeocodeResult,
   // values / errors / results
   FormValues,
   FormErrors,
@@ -87,6 +90,22 @@ export {
   isFieldVisible,
   partitionFieldsByVisibility,
 } from './conditional';
+
+/* ---- address map ---- */
+export {
+  hasAddressMap,
+  getAddressLocation,
+  getAddressText,
+  setAddressText,
+  setAddressLocation,
+} from './address';
+export {
+  mountAddressMap,
+  findAddressOnMap,
+  type MountAddressMapOptions,
+  type AddressMapHandle,
+  type FindAddressResult,
+} from './address-map';
 
 /* ---- rating / NPS scale ---- */
 export { parseRatingNumber, ratingScale, RATING_SCALE_LIMITS, DEFAULT_RATING_SCALE } from './rating';

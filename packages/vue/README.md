@@ -31,6 +31,7 @@ everything from `@formflowjs/vue`.
 | `<FormFlowStep>`   | `{ index, total, fields, isFirst, isLast, nextProps, prevProps, submitProps, getNextProps(), getPrevProps(), getSubmitProps() }` |
 | `<FormFlowHoneypot>` | renders the hidden spam-trap input declared by the schema (or nothing)   |
 | `<FormFlowLayoutBlock :field="f">` | renders a heading / paragraph / divider from `fieldsWithLayout` as `<h1>`–`<h4>`, `<p>` or `<hr>`; content is plain text (never HTML) |
+| `<FormFlowAddressMap name="where">` | the map of an address field with the map on (`hasAddressMap(field)`): **Show map**, then a Leaflet map to place or drag a pin, plus **Find on map** / **Remove pin**; the pin is stored as `lat`/`lng` in the value (see [Address map](#address-map)) |
 
 `<FormFlow>` is the provider: it creates the store and `provide()`s context for
 every descendant composable/component.
@@ -197,6 +198,17 @@ const { data: schema } = await useAsyncData('contact-form', () => client.getForm
 > `<FormFlow>` so element ids are stable across the SSR/CSR boundary.
 
 ---
+
+## Address map
+
+For an address field with the map on (`hasAddressMap(field)`, Pro), install the optional peer `leaflet` and load its stylesheet once (`import 'leaflet/dist/leaflet.css'`). Then render the map next to your text input:
+
+```vue
+<FormFlowField name="where" v-slot="{ inputProps }"><textarea v-bind="inputProps" /></FormFlowField>
+<FormFlowAddressMap v-if="hasAddressMap(field)" name="where" :height="320" />
+```
+
+Nothing loads until the visitor clicks **Show map** or **Find on map**. Then Leaflet is imported on demand and tiles come from `settings.map.tileUrl`. A pin turns the value into `{ address, lat, lng }`, and `inputProps` keep editing only the text. **Find on map** asks the plugin once per click, and the plugin geocodes on the server. Props: `tileUrl`, `attribution`, `height`, and `labels` (see `DEFAULT_ADDRESS_MAP_LABELS`). The same details as the [React docs](../react/README.md#address-map) apply.
 
 ## Captcha
 

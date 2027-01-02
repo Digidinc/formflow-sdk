@@ -22,8 +22,10 @@ import type {
 } from 'react';
 import {
   fieldFormula,
+  getAddressText,
   isChoiceField,
   isMultiValueField,
+  setAddressText,
   type FormField,
 } from '@formflowjs/core';
 import { useFormFlowStoreContext, useStoreState } from './useFormFlowStore';
@@ -166,9 +168,21 @@ export function useFormFlowField(name: string): UseFormFlowFieldReturn {
   };
 
   return useMemo<UseFormFlowFieldReturn>(() => {
+    // An address may carry a map pin ({ address, lat, lng }); text controls edit
+    // only its text and keep the pin.
+    const isAddress = field.type === 'address';
+    const textValue = isAddress
+      ? getAddressText(value)
+      : value === undefined || value === null
+        ? ''
+        : (value as string | number);
     const onTextChange = (
       e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
-    ) => store.setFieldValue(name, e.target.value);
+    ) =>
+      store.setFieldValue(
+        name,
+        isAddress ? setAddressText(store.getState().values[name], e.target.value) : e.target.value
+      );
     const onBlur = (
       _e: FocusEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
     ) => store.setFieldTouched(name, true);
@@ -190,7 +204,7 @@ export function useFormFlowField(name: string): UseFormFlowFieldReturn {
 
     const getInputProps = (overrides?: Partial<InputProps>): InputProps => ({
       ...commonControlProps,
-      value: value === undefined || value === null ? '' : (value as string | number),
+      value: textValue,
       onChange: onTextChange,
       readOnly,
       ...overrides,
@@ -198,7 +212,7 @@ export function useFormFlowField(name: string): UseFormFlowFieldReturn {
 
     const getTextareaProps = (overrides?: Partial<TextareaProps>): TextareaProps => ({
       ...commonControlProps,
-      value: value === undefined || value === null ? '' : (value as string | number),
+      value: textValue,
       onChange: onTextChange,
       readOnly,
       ...overrides,

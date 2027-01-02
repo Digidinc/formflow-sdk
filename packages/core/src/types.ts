@@ -160,6 +160,8 @@ export interface FormField {
     level?: 'h1' | 'h2' | 'h3' | 'h4';
     content?: string;
     formula?: string;
+    /** Address field: `true` when its map (pin + coordinates) is on. */
+    map?: boolean;
   };
 }
 
@@ -203,7 +205,30 @@ export interface FormSettings {
   steps?: FormStep[];
   /** Present only when non-empty. */
   customCss?: string;
+  /** Present only when the form has an address field with the map on. */
+  map?: PublicMapConfig;
   spam: PublicSpamConfig;
+}
+
+/** Map settings of a form with an address map (plugin config `map`). */
+export interface PublicMapConfig {
+  /** Leaflet tile URL template (`{z}/{x}/{y}`, optional `{s}`). */
+  tileUrl: string;
+  /** Attribution HTML the tile provider requires on the map. */
+  attribution: string;
+  /** `true` when "Find on map" (`GET /forms/:slug/geocode`) is configured. */
+  geocoding: boolean;
+}
+
+/** A map pin stored on an address value. */
+export interface AddressLocation {
+  lat: number;
+  lng: number;
+}
+
+/** One match from `GET /forms/:slug/geocode`. */
+export interface GeocodeResult extends AddressLocation {
+  label: string;
 }
 
 /* ------------------------------------------------------------------ *

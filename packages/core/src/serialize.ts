@@ -179,6 +179,13 @@ export function buildSubmitData(
       continue;
     }
 
+    // Multipart is text-only: send an address object (text + map pin) as JSON,
+    // which the plugin parses back.
+    if (field.type === 'address' && value && typeof value === 'object' && !Array.isArray(value)) {
+      formData.append(field.name, JSON.stringify(value));
+      continue;
+    }
+
     // Non-file values: arrays → repeated keys; scalars → String().
     if (Array.isArray(value)) {
       for (const item of value) formData.append(field.name, toPart(item));

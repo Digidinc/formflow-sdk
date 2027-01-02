@@ -51,6 +51,12 @@ export {
 } from './FormFlowStep';
 export { FormFlowHoneypot, type FormFlowHoneypotProps } from './FormFlowHoneypot';
 export { FormFlowLayoutBlock, type FormFlowLayoutBlockProps } from './FormFlowLayoutBlock';
+export {
+  FormFlowAddressMap,
+  DEFAULT_ADDRESS_MAP_LABELS,
+  type FormFlowAddressMapProps,
+  type AddressMapLabels,
+} from './FormFlowAddressMap';
 
 /* ---- re-export the core surface for one-import ergonomics ---- */
 export * from '@formflowjs/core';

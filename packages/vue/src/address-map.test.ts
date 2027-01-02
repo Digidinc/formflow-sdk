@@ -1,0 +1,88 @@
+import { defineComponent, h } from 'vue';
+import { fireEvent, render, waitFor } from '@testing-library/vue';
+import { describe, expect, it, vi } from 'vitest';
+import { createFormFlowClient, type FormSchema } from '@formflowjs/core';
+import { FormFlow, FormFlowAddressMap, FormFlowField } from './index';
+import { field } from './__fixtures__/forms';
+
+const leaflet = vi.hoisted(() => {
+  const state = { click: null as null | ((e: unknown) => void) };
+  return {
+    state,
+    map: vi.fn(() => ({
+      on: (_ev: string, fn: (e: unknown) => void) => (state.click = fn),
+      getPane: () => undefined,
+      getZoom: () => 2,
+      setView: vi.fn(),
+      remove: vi.fn(),
+    })),
+    tileLayer: vi.fn(() => ({ addTo: vi.fn() })),
+    divIcon: vi.fn(() => ({})),
+    marker: vi.fn(() => {
+      const m = { addTo: () => m, on: vi.fn(), setLatLng: vi.fn(), remove: vi.fn() };
+      return m;
+    }),
+  };
+});
+vi.mock('leaflet', () => ({ default: leaflet }));
+
+const schema: FormSchema = {
+  title: 'Map',
+  slug: 'map-form',
+  fields: [field({ type: 'address', name: 'where', label: 'Where', attributes: { map: true } })],
+  settings: {
+    submitButtonText: 'Submit',
+    showResetButton: false,
+    resetButtonText: 'Reset',
+    layout: 'single',
+    spam: { honeypot: false },
+    map: { tileUrl: 'https://t/{z}/{x}/{y}.png', attribution: 'OSM', geocoding: true },
+  },
+};
+
+describe('<FormFlowAddressMap>', () => {
+  it('loads Leaflet only on click, pins, keeps the text, and geocodes on request', async () => {
+    const fetch = vi.fn(async () =>
+      new Response(JSON.stringify({ data: [{ label: 'x', lat: 1, lng: 2 }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    ) as unknown as typeof globalThis.fetch;
+    const client = createFormFlowClient({ baseUrl: '', fetch });
+    const App = defineComponent({
+      setup: () => () =>
+        h(FormFlow, { form: schema, options: { client } }, {
+          default: () => [
+            h(FormFlowField, { name: 'where' }, {
+              default: (fld: any) => [
+                h('input', { 'aria-label': 'address', ...fld.inputProps.value }),
+                h('pre', { 'data-testid': 'value' }, JSON.stringify(fld.value.value)),
+              ],
+            }),
+            h(FormFlowAddressMap, { name: 'where', class: 'map' }),
+          ],
+        }),
+    });
+    const view = render(App);
+    const value = () => JSON.parse(view.getByTestId('value').textContent || 'null');
+
+    await fireEvent.update(view.getByLabelText('address'), '1 Main St');
+    expect(leaflet.map).not.toHaveBeenCalled();
+    expect(view.container.querySelector('.map[data-formflow-address-map]')).not.toBeNull();
+
+    await fireEvent.click(view.getByRole('button', { name: 'Show map' }));
+    await waitFor(() => expect(leaflet.map).toHaveBeenCalled());
+    leaflet.state.click!({ latlng: { lat: 45.5, lng: -73.6, wrap: () => ({ lat: 45.5, lng: -73.6 }) } });
+    await waitFor(() => expect(value()).toEqual({ address: '1 Main St', lat: 45.5, lng: -73.6 }));
+
+    await fireEvent.update(view.getByLabelText('address'), '2 Main St');
+    expect(value()).toEqual({ address: '2 Main St', lat: 45.5, lng: -73.6 });
+
+    await fireEvent.click(view.getByRole('button', { name: 'Find on map' }));
+    await waitFor(() => expect(value()).toEqual({ address: '2 Main St', lat: 1, lng: 2 }));
+    expect(String((fetch as any).mock.calls.at(-1)[0])).toContain('/forms/map-form/geocode?q=2%20Main%20St');
+
+    await fireEvent.click(view.getByRole('button', { name: 'Remove pin' }));
+    expect(value()).toBe('2 Main St');
+  });
+});

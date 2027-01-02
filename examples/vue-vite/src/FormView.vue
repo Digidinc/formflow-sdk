@@ -6,6 +6,8 @@ import {
   FormFlowLayoutBlock,
   isChoiceField,
   isLayoutField,
+  FormFlowAddressMap,
+  hasAddressMap,
   type FormSchema,
 } from '@formflowjs/vue';
 
@@ -40,9 +42,15 @@ defineProps<{ schema: FormSchema; baseUrl: string }>();
               <span v-if="f.required" class="ff-field__req"> *</span>
             </label>
   
+            <!-- address: text box + the map when the field has it (Leaflet loads on click) -->
+            <template v-if="f.type === 'address'">
+              <textarea v-bind="field.inputProps.value" class="ff-input ff-input--area" rows="2" />
+              <FormFlowAddressMap v-if="hasAddressMap(f)" :name="f.name" class="ff-map" />
+            </template>
+
             <!-- textarea -->
             <textarea
-              v-if="f.type === 'textarea'"
+              v-else-if="f.type === 'textarea'"
               v-bind="field.inputProps.value"
               class="ff-input ff-input--area"
               rows="4"

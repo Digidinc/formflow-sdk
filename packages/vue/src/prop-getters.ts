@@ -9,8 +9,10 @@
 
 import {
   fieldFormula,
+  getAddressText,
   isChoiceField,
   isMultiValueField,
+  setAddressText,
   type FormField,
   type FormFlowState,
 } from '@formflowjs/core';
@@ -103,10 +105,15 @@ export function inputProps(
 ): PropBag {
   const { field } = status;
   const multi = isMultiValueField(field.type);
+  // An address may carry a map pin ({ address, lat, lng }); text controls edit
+  // only its text and keep the pin.
+  const isAddress = field.type === 'address';
+  const setText = (text: unknown) =>
+    handlers.setValue(isAddress ? setAddressText(status.value, String(text)) : text);
   return {
     id: ids.inputId,
     name: field.name,
-    value: status.value ?? (multi ? [] : ''),
+    value: isAddress ? getAddressText(status.value) : status.value ?? (multi ? [] : ''),
     required: field.required || undefined,
     'aria-required': field.required || undefined,
     'aria-invalid': status.invalid || undefined,
@@ -116,10 +123,10 @@ export function inputProps(
     ...stateData(status),
     // Native two-way binding helpers. `onUpdate:value` supports `v-model="..."`
     // on custom inputs; consumers can ignore these and wire their own.
-    'onUpdate:value': (value: unknown) => handlers.setValue(value),
+    'onUpdate:value': (value: unknown) => setText(value),
     onInput: (event: Event) => {
       const target = event.target as HTMLInputElement | null;
-      if (target) handlers.setValue(readNativeValue(target));
+      if (target) setText(readNativeValue(target));
     },
     onBlur: () => handlers.setTouched(true),
     ...overrides,

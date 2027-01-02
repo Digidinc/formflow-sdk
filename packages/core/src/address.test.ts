@@ -1,0 +1,190 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  buildSubmitData,
+  createFormFlowClient,
+  createFormStore,
+  findAddressOnMap,
+  getAddressLocation,
+  getAddressText,
+  hasAddressMap,
+  mountAddressMap,
+  setAddressLocation,
+  setAddressText,
+  validateFieldType,
+  type FormSchema,
+} from './index';
+import { field } from './__fixtures__/forms';
+
+// A tiny fake of the Leaflet API surface mountAddressMap uses.
+const leaflet = vi.hoisted(() => {
+  const handlers: Record<string, (e: unknown) => void> = {};
+  const markers: Array<{ latLng: unknown; removed: boolean; on: (ev: string, fn: () => void) => void; drag?: () => void }> = [];
+  const wrap = (ll: { lat: number; lng: number }) => ({ ...ll, wrap: () => ({ lat: ll.lat, lng: ((ll.lng + 540) % 360) - 180 }) });
+  const api = {
+    handlers,
+    markers,
+    view: null as unknown,
+    map: vi.fn(() => ({
+      on: (ev: string, fn: (e: unknown) => void) => (handlers[ev] = fn),
+      getPane: () => undefined,
+      getZoom: () => 2,
+      setView: (ll: unknown) => (api.view = ll),
+      remove: vi.fn(),
+    })),
+    tileLayer: vi.fn(() => ({ addTo: vi.fn() })),
+    divIcon: vi.fn(() => ({})),
+    marker: vi.fn((latLng: unknown) => {
+      const m = {
+        latLng,
+        removed: false,
+        addTo() {
+          return m;
+        },
+        on(_ev: string, fn: () => void) {
+          m.drag = fn;
+        },
+        setLatLng(ll: unknown) {
+          m.latLng = ll;
+        },
+        getLatLng: () => wrap(m.latLng as { lat: number; lng: number }),
+        remove() {
+          m.removed = true;
+        },
+        drag: undefined as undefined | (() => void),
+      };
+      markers.push(m);
+      return m;
+    }),
+    wrap,
+  };
+  return api;
+});
+vi.mock('leaflet', () => ({ default: leaflet }));
+
+const mapForm: FormSchema = {
+  title: 'Map',
+  slug: 'map-form',
+  fields: [
+    field({ type: 'address', name: 'where', label: 'Where', attributes: { map: true } }),
+    field({ type: 'file', name: 'doc', label: 'Doc', order: 1 }),
+  ],
+  settings: {
+    submitButtonText: 'Submit',
+    showResetButton: false,
+    resetButtonText: 'Reset',
+    layout: 'single',
+    spam: { honeypot: false },
+    map: { tileUrl: 'https://t/{z}/{x}/{y}.png', attribution: 'OSM', geocoding: true },
+  },
+};
+
+describe('address values', () => {
+  it('detects map fields', () => {
+    expect(hasAddressMap(mapForm.fields[0])).toBe(true);
+    expect(hasAddressMap(field({ type: 'address', name: 'a', label: 'A' }))).toBe(false);
+    expect(hasAddressMap(field({ type: 'text', name: 'a', label: 'A', attributes: { map: true } }))).toBe(false);
+  });
+
+  it('adds and removes a pin without losing the text', () => {
+    const pinned = setAddressLocation('1 Main St', { lat: 45.5, lng: -73.6 });
+    expect(pinned).toEqual({ address: '1 Main St', lat: 45.5, lng: -73.6 });
+    expect(getAddressLocation(pinned)).toEqual({ lat: 45.5, lng: -73.6 });
+    expect(getAddressText(pinned)).toBe('1 Main St');
+    expect(setAddressText(pinned, '2 Main St')).toEqual({ address: '2 Main St', lat: 45.5, lng: -73.6 });
+    expect(setAddressLocation(pinned, null)).toBe('1 Main St');
+    expect(setAddressText('x', 'y')).toBe('y');
+    // Structured addresses keep their parts.
+    expect(setAddressLocation({ street: 'a' }, { lat: 1, lng: 2 })).toEqual({ street: 'a', lat: 1, lng: 2 });
+    expect(setAddressLocation({ street: 'a', lat: 1, lng: 2 }, null)).toEqual({ street: 'a' });
+    expect(getAddressLocation({ lat: 91, lng: 0 })).toBeNull();
+    expect(getAddressLocation('1 Main St')).toBeNull();
+  });
+
+  it('validates like the server', () => {
+    expect(validateFieldType('address', { address: 'x', lat: 45, lng: 7 })).toBeNull();
+    expect(validateFieldType('address', { address: '', lat: 45, lng: 7 })).toBeNull();
+    expect(validateFieldType('address', { address: 'x', lat: 95, lng: 7 })).toBe(
+      'Address location must be a valid latitude and longitude'
+    );
+    expect(validateFieldType('address', { address: 'x', lat: 45 })).toBe(
+      'Address location must be a valid latitude and longitude'
+    );
+    expect(validateFieldType('address', { address: '' })).toBe('Address must be a non-empty value');
+  });
+
+  it('sends a pinned address as JSON in multipart bodies', () => {
+    const file = new File(['x'], 'a.txt', { type: 'text/plain' });
+    const data = buildSubmitData(mapForm, { where: { address: 'a', lat: 1, lng: 2 }, doc: file });
+    expect(data.isMultipart).toBe(true);
+    if (data.isMultipart) {
+      expect(data.formData.get('where')).toBe('{"address":"a","lat":1,"lng":2}');
+    }
+    const plain = buildSubmitData(mapForm, { where: '1 Main St', doc: file });
+    if (plain.isMultipart) expect(plain.formData.get('where')).toBe('1 Main St');
+  });
+});
+
+describe('geocode', () => {
+  const okFetch = (body: unknown, status = 200) =>
+    vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
+
+  it('calls the plugin endpoint and unwraps data', async () => {
+    const fetch = okFetch({ data: [{ label: 'Montreal', lat: 45.5, lng: -73.6 }] });
+    const client = createFormFlowClient({ baseUrl: 'https://cms', fetch });
+    await expect(client.geocode!('map-form', 'Montréal QC')).resolves.toEqual([
+      { label: 'Montreal', lat: 45.5, lng: -73.6 },
+    ]);
+    expect(fetch.mock.calls[0][0]).toBe('https://cms/api/formflow/forms/map-form/geocode?q=Montr%C3%A9al%20QC');
+  });
+
+  it('pins the first match, and reports busy / not found / failure', async () => {
+    const run = async (fetch: ReturnType<typeof okFetch>, value: unknown = '1 Main St') => {
+      const store = createFormStore(mapForm, { client: createFormFlowClient({ baseUrl: '', fetch }) });
+      store.setFieldValue('where', value);
+      return { result: await findAddressOnMap(store, 'where'), value: store.getState().values.where };
+    };
+    expect(await run(okFetch({ data: [{ label: 'x', lat: 1, lng: 2 }] }))).toEqual({
+      result: 'found',
+      value: { address: '1 Main St', lat: 1, lng: 2 },
+    });
+    expect((await run(okFetch({ data: [] }))).result).toBe('not_found');
+    expect((await run(okFetch({ error: { status: 429, name: 'TooManyRequestsError', message: 'x' } }, 429))).result).toBe('busy');
+    expect((await run(okFetch({ error: { status: 502, message: 'x' } }, 502))).result).toBe('failed');
+    const none = okFetch({ data: [] });
+    expect((await run(none, 'ab')).result).toBe('not_found');
+    expect(none.mock.calls.some(([url]) => String(url).includes('/geocode'))).toBe(false);
+  });
+});
+
+describe('mountAddressMap', () => {
+  it('loads Leaflet on demand, places and drags the pin, and syncs outside changes', async () => {
+    const onChange = vi.fn();
+    const handle = await mountAddressMap({} as HTMLElement, {
+      tileUrl: 'https://t/{z}/{x}/{y}.png',
+      attribution: 'OSM',
+      location: null,
+      onChange,
+    });
+    expect(leaflet.tileLayer).toHaveBeenCalledWith('https://t/{z}/{x}/{y}.png', expect.objectContaining({ attribution: 'OSM' }));
+    expect(leaflet.marker).not.toHaveBeenCalled();
+
+    // Click: place the pin; longitude wrapped into range, rounded to 6 decimals.
+    leaflet.handlers.click({ latlng: leaflet.wrap({ lat: 45.1234567, lng: 370 }) });
+    expect(onChange).toHaveBeenLastCalledWith({ lat: 45.123457, lng: 10 });
+    const marker = leaflet.markers[0];
+
+    // Drag.
+    marker.latLng = { lat: 1, lng: 2 };
+    marker.drag!();
+    expect(onChange).toHaveBeenLastCalledWith({ lat: 1, lng: 2 });
+
+    // Value echo from the map: no re-centre. Outside value (e.g. geocode): move + centre.
+    handle.setLocation({ lat: 1, lng: 2 });
+    expect(leaflet.view).toBeNull();
+    handle.setLocation({ lat: 3, lng: 4 });
+    expect(marker.latLng).toEqual({ lat: 3, lng: 4 });
+    expect(leaflet.view).toEqual({ lat: 3, lng: 4 });
+    handle.setLocation(null);
+    expect(marker.removed).toBe(true);
+  });
+});

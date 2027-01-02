@@ -115,6 +115,10 @@ State snapshot (`store.getState()`) exposes `values`, `errors`, `touched`,
 `dirty`, `visibleFieldNames`, `currentStep`/`stepCount`, `status`,
 `isSubmitting`, `submitError`, `result`, `uploadProgress`, and `resumeToken`.
 
+### Address map
+
+An address field with `attributes.map === true` (`hasAddressMap(field)`) can carry a map pin: `{ address, lat, lng }` instead of a plain string. The server checks that the pin is a pair of numbers in range, and a pin alone counts as an answer. Helpers: `getAddressText`, `setAddressText`, `getAddressLocation`, and `setAddressLocation` (pass `null` to remove the pin and get the string back). `client.geocode(slug, query)` and `store.geocode(query)` call the plugin's `GET /forms/:slug/geocode`. `findAddressOnMap(store, name)` geocodes the field's text and pins the first match. `mountAddressMap(el, options)` draws the Leaflet map and imports the optional `leaflet` peer only when it is called. The React and Vue adapters wrap all of this in `FormFlowAddressMap`. In multipart submissions (forms with files), a pinned address is sent as JSON text, and the plugin parses it back.
+
 ## Analytics and server-only behavior
 
 Headless by design — no markup, no styles, and no widget rendering. A store
