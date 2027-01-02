@@ -20,6 +20,7 @@ import type {
   PartialSaveResult,
   StepValidationSuccess,
   SubmitSuccess,
+  PaymentStatus,
 } from './types';
 import { DEFAULT_API_PREFIX } from './constants';
 import { FormFlowError, parseApiError } from './errors';
@@ -110,6 +111,18 @@ export interface FormFlowClient {
    * budget is used, and `not_found` when geocoding is off.
    */
   geocode?(slug: string, query: string, opts?: { signal?: AbortSignal }): Promise<GeocodeResult[]>;
+  /**
+   * The real state of a Stripe Checkout Session (`POST /forms/:slug/payment`,
+   * plugin 1.11.0+), read from Stripe by the plugin. With `cancel` (the cancel
+   * page), the plugin expires the session while it is open, so it can never
+   * be paid; a paid or processing one is reported and left alone. Rejects
+   * with `not_found` when no submission of this form holds the session.
+   */
+  checkPayment?(
+    slug: string,
+    input: { session: string; cancel?: boolean },
+    opts?: { signal?: AbortSignal }
+  ): Promise<{ status: PaymentStatus; amount: number; currency: string }>;
 }
 
 /* ------------------------------------------------------------------ *
@@ -284,6 +297,18 @@ export function createFormFlowClient(opts: FormFlowClientOptions): FormFlowClien
     async loadPartial(slug, resumeToken, loadOpts = {}) {
       const url = `${formUrl(slug)}/partial/${encodeURIComponent(resumeToken)}`;
       return jsonRequest<PartialResumeResult>(url, { method: 'GET', signal: loadOpts.signal });
+    },
+
+    async checkPayment(slug, input, checkOpts = {}) {
+      return jsonRequest<{ status: PaymentStatus; amount: number; currency: string }>(
+        `${formUrl(slug)}/payment`,
+        {
+          method: 'POST',
+          body: JSON.stringify(input),
+          signal: checkOpts.signal,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      );
     },
 
     async geocode(slug, query, geoOpts = {}) {

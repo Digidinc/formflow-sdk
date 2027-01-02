@@ -27,6 +27,7 @@ import { isLayoutField } from './constants';
 import { isFile, validateFile, type FileLike } from './file-rules';
 import { ratingValueError, validationRuleList } from './rating';
 import { addressLocationError } from './address';
+import { isChargingPaymentField } from './payment';
 
 /**
  * Re-export the shared "empty" predicate under the name the server validation
@@ -405,7 +406,8 @@ export function validateFieldType(
     }
 
     case 'payment': {
-      // Capture-only: a Stripe PaymentIntent ID. No Stripe API call here.
+      // Legacy capture-only field: the app sends a Stripe PaymentIntent ID.
+      // Charging payment fields never reach this check.
       if (typeof value !== 'string' || !value.startsWith('pi_')) {
         return 'Payment reference must be a valid Stripe PaymentIntent ID';
       }
@@ -488,6 +490,12 @@ export function validateFields(
 
     // File fields are validated separately by validateFiles().
     if (field.type === 'file') {
+      continue;
+    }
+
+    // A charging payment field has no visitor value: card details go to
+    // Stripe and the plugin computes the amount.
+    if (isChargingPaymentField(field)) {
       continue;
     }
 

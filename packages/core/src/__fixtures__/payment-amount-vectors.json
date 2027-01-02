@@ -1,0 +1,39 @@
+{
+  "comment": "Stripe amount rules (https://docs.stripe.com/currencies). Kept identical in strapi-plugin-formflow and @formflowjs/core.",
+  "amounts": [
+    [25, "usd", 2500],
+    [0.30000000000000004, "usd", 30],
+    [12.34, "eur", 1234],
+    [1500, "jpy", 1500],
+    [1500, "krw", 1500],
+    [5000, "ugx", 500000],
+    [5, "isk", 500],
+    [999999, "ugx", 99999900],
+    [1.23, "kwd", 1230],
+    [1.2, "bhd", 1200],
+    [10.45, "huf", 1045],
+    [800.45, "twd", 80045],
+    [12.345, "usd", "precision"],
+    [1.234, "kwd", "precision"],
+    [1.5, "jpy", "precision"],
+    [5.5, "ugx", "precision"],
+    [0.5, "isk", "precision"],
+    [0, "usd", "none"],
+    [5.551115123125783e-17, "usd", "none"],
+    [null, "usd", "none"],
+    ["", "usd", "none"],
+    [-1, "usd", "negative"],
+    ["25", "usd", "invalid"],
+    [1000000, "usd", "range"],
+    [1000000, "ugx", "range"],
+    [99999999, "jpy", 99999999],
+    [100000000, "jpy", "range"]
+  ],
+  "format": [
+    [2500, "usd", "25.00 USD"],
+    [500000, "ugx", "5000 UGX"],
+    [500, "isk", "5 ISK"],
+    [1230, "kwd", "1.230 KWD"],
+    [1500, "jpy", "1500 JPY"]
+  ]
+}

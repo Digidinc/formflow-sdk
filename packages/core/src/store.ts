@@ -35,6 +35,8 @@ import {
   validateSubset,
 } from './validation';
 import { FormFlowError, isFormFlowError } from './errors';
+import { isFile } from './file-rules';
+import { isChargingPaymentField, newPaymentKey, readCheckoutReturn } from './payment';
 import {
   createFormFlowClient,
   type FormFlowClient,
@@ -66,6 +68,25 @@ export interface FormFlowState {
   /** 0..100 during a multipart upload; `null` otherwise. */
   uploadProgress: number | null;
   resumeToken: string | null;
+  /**
+   * The payment of a payable form (charging payment field), or null:
+   * `redirecting` while the visitor goes to Stripe Checkout, then the result
+   * shown on the return.
+   */
+  payment: PaymentState | null;
+}
+
+export interface PaymentState {
+  /**
+   * `processing` is not paid yet: Stripe is still settling it, and the plugin
+   * marks the submission paid or failed from Stripe's webhook.
+   */
+  status: 'redirecting' | 'succeeded' | 'processing' | 'failed' | 'canceled';
+  /** Why nothing was paid (failed or canceled). */
+  error: string | null;
+  /** The amount being charged, as the server computed it (minor units). */
+  amount?: number;
+  currency?: string;
 }
 
 /** Options for {@link createFormStore}. */
@@ -85,6 +106,23 @@ export interface FormStoreOptions {
   captcha?: CaptchaConfig;
   onSubmitSuccess?(result: SubmitSuccess, values: FormValues): void;
   onSubmitError?(error: FormFlowError): void;
+  /**
+   * Where a payable form keeps its attempt (key, a fingerprint of the values,
+   * the Checkout Session id; never the values) across the trip to Stripe
+   * Checkout and back. Default: `sessionStorage` when available; `null` keeps
+   * it in memory only.
+   */
+  paymentStorage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
+  /**
+   * Send the visitor to Stripe Checkout. Default: `window.location.assign(url)`.
+   * The store stays submitting while the page leaves.
+   */
+  redirectToCheckout?(url: string): void;
+  /**
+   * Check the Stripe Checkout return (`?formflow_form=…&formflow_session=…`)
+   * when the store is created and show the result. Default `true`.
+   */
+  handlePaymentReturn?: boolean;
 }
 
 /** Options for {@link FormFlowStore.getVisibleFields} / `getStepFields`. */
@@ -130,6 +168,14 @@ export interface FormFlowStore {
   loadPartial(resumeToken: string): Promise<PartialResumeResult>;
   /** Look up an address for this form's address map (see `client.geocode`). */
   geocode(query: string): Promise<GeocodeResult[]>;
+  /**
+   * Show the result of a return from Stripe Checkout (see
+   * `handlePaymentReturn`, which calls this on creation). `search` defaults to
+   * `location.search`; null when it is not a return for this form.
+   */
+  checkPaymentReturn(
+    search?: string
+  ): Promise<{ ok: boolean; result?: SubmitSuccess; error?: FormFlowError } | null>;
 }
 
 /* ------------------------------------------------------------------ *
@@ -144,12 +190,27 @@ function defaultValueFor(field: FormField): unknown {
   return '';
 }
 
+/** The default way to Stripe Checkout: leave the page. */
+const redirectTo = (url: string) => {
+  if (typeof window !== 'undefined') window.location.assign(url);
+};
+
 /**
  * Create a reactive form store for a schema.
  *
  * @param schema  - The public form schema (from `client.getForm`)
  * @param options - Client/baseUrl, initial values, validation timing, callbacks
  */
+/** A short fingerprint of a values snapshot (FNV-1a), so stored attempts never hold form values. */
+function fingerprint(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
 export function createFormStore(
   schema: FormSchema,
   options: FormStoreOptions = {}
@@ -266,6 +327,7 @@ export function createFormStore(
       result: null,
       uploadProgress: null,
       resumeToken: null,
+      payment: null,
     };
   }
 
@@ -412,6 +474,8 @@ export function createFormStore(
   }
 
   function reset(values?: FormValues): void {
+    // The stored attempt is kept: the next submit releases its session first.
+    redirected = null;
     for (const key of Object.keys(captchaTokens)) {
       delete captchaTokens[key as CaptchaProvider];
     }
@@ -556,11 +620,180 @@ export function createFormStore(
       : undefined;
   }
 
-  async function submit(): Promise<{
-    ok: boolean;
-    result?: SubmitSuccess;
-    error?: FormFlowError;
-  }> {
+  /* ---------------- payment (Stripe Checkout, see ./payment) ---------------- */
+
+  /**
+   * The attempt of a payable form, kept in `paymentStorage` so it survives the
+   * trip to Stripe Checkout and back, and a reload: its key makes a resubmit
+   * with the same values the same submission on the server (which reuses its
+   * open session, or opens exactly one new one after it expired), and its
+   * session is what the return page checks. Never the values, never a secret.
+   */
+  interface PaymentAttempt {
+    key: string;
+    /** A fingerprint of the values it was submitted with (never the values). */
+    values: string;
+    /** Set once the server answered with a Checkout Session. */
+    session?: string;
+  }
+  const storage =
+    options.paymentStorage !== undefined
+      ? options.paymentStorage
+      : (() => {
+          try {
+            return typeof sessionStorage === 'undefined' ? null : sessionStorage;
+          } catch {
+            return null; // e.g. storage disabled by the browser
+          }
+        })();
+  const storageKey = `formflow:payment:${schema.slug}`;
+  /** Used only when `paymentStorage` is unavailable. */
+  let memoryAttempt: PaymentAttempt | null = null;
+  const readAttempt = (): PaymentAttempt | null => {
+    if (storage) {
+      try {
+        const raw = storage.getItem(storageKey);
+        const parsed = raw ? (JSON.parse(raw) as PaymentAttempt) : null;
+        return parsed && typeof parsed.key === 'string' && parsed.key ? parsed : null;
+      } catch {
+        // Unreadable: fall back to this store's copy.
+      }
+    }
+    return memoryAttempt;
+  };
+  const keepAttempt = (attempt: PaymentAttempt | null) => {
+    memoryAttempt = attempt;
+    try {
+      if (attempt) storage?.setItem(storageKey, JSON.stringify(attempt));
+      else storage?.removeItem(storageKey);
+    } catch {
+      // Memory still holds it for this page.
+    }
+  };
+
+  /** The submit in flight: overlapping calls share it. */
+  let inFlight: Promise<SubmitOutcome> | null = null;
+  /** Set once the visitor is on the way to Stripe Checkout: later submits do nothing. */
+  let redirected: SubmitOutcome | null = null;
+
+  /** A comparable snapshot of the values (files by name, size and date). */
+  const snapshot = (values: FormValues) =>
+    JSON.stringify(values, (_key, value) =>
+      isFile(value) ? { name: value.name, size: value.size, lastModified: value.lastModified } : value
+    );
+
+  const paymentField = () => schema.fields.find(isChargingPaymentField);
+  const paymentFailure = (field: string, message: string) =>
+    new FormFlowError(message, {
+      code: 'payment_failed',
+      status: 0,
+      fieldErrors: { [field]: [message] },
+    });
+  const SETTLED = ['paid', 'processing', 'partially_refunded', 'refunded'];
+
+  type SubmitOutcome = { ok: boolean; result?: SubmitSuccess; error?: FormFlowError };
+
+  /** Submit the form. A call while a submit is running returns that same submit. */
+  function submit(): Promise<SubmitOutcome> {
+    if (redirected) return Promise.resolve(redirected);
+    if (!inFlight) {
+      inFlight = runSubmit().finally(() => {
+        inFlight = null;
+      });
+    }
+    return inFlight;
+  }
+
+  /** Show a session's state: paid or processing is the result; otherwise nothing was paid. */
+  function settlePayment(
+    check: { status: string; amount: number; currency: string },
+    session: string,
+    values: FormValues
+  ): SubmitOutcome {
+    const field = paymentField()?.name ?? 'payment';
+    if (SETTLED.includes(check.status)) {
+      keepAttempt(null);
+      const status = check.status === 'processing' ? 'processing' : 'paid';
+      const result: SubmitSuccess = {
+        success: true,
+        message: schema.successMessage ?? 'Thank you for your submission',
+        redirectUrl: null,
+        payment: {
+          provider: 'stripe',
+          session,
+          amount: check.amount,
+          currency: check.currency,
+          status,
+        },
+      };
+      setState({
+        status: 'success',
+        isSubmitting: false,
+        result,
+        submitError: null,
+        uploadProgress: null,
+        resumeToken: null,
+        payment: {
+          status: status === 'paid' ? 'succeeded' : 'processing',
+          error: null,
+          amount: check.amount,
+          currency: check.currency,
+        },
+      });
+      options.onSubmitSuccess?.(result, values);
+      return { ok: true, result };
+    }
+    // Not paid: the attempt's key stays, so submitting the same values again
+    // is the same submission, with exactly one new session.
+    const failed = check.status === 'failed';
+    const message = failed
+      ? 'The payment failed. Submit again to pay.'
+      : 'The payment was not completed. Submit again to pay.';
+    const error = paymentFailure(field, message);
+    setState({
+      status: 'error',
+      isSubmitting: false,
+      submitError: error,
+      errors: { ...state.errors, ...(error.fieldErrors ?? {}) },
+      payment: {
+        status: failed ? 'failed' : 'canceled',
+        error: message,
+        amount: check.amount,
+        currency: check.currency,
+      },
+    });
+    options.onSubmitError?.(error);
+    return { ok: false, error };
+  }
+
+  /**
+   * The return from Stripe Checkout (`?formflow_form=<slug>&formflow_session=…`
+   * or `&formflow_canceled=1`): read the session's real state from the plugin
+   * and show it. From the cancel page the session is expired first, so it can
+   * never be paid. Null when the URL is not a return for this form.
+   */
+  async function checkPaymentReturn(search?: string): Promise<SubmitOutcome | null> {
+    const back = readCheckoutReturn(
+      schema.slug,
+      search ?? (typeof location === 'undefined' ? '' : location.search)
+    );
+    const session = back?.session ?? readAttempt()?.session;
+    if (!back || !session || !client.checkPayment) return null;
+    setState({ status: 'submitting', isSubmitting: true, submitError: null });
+    try {
+      const check = await client.checkPayment(schema.slug, { session, cancel: back.canceled });
+      return settlePayment(check, session, {});
+    } catch {
+      const error = paymentFailure(
+        paymentField()?.name ?? 'payment',
+        'We could not check your payment. Please reload the page.'
+      );
+      setState({ status: 'error', isSubmitting: false, submitError: error });
+      return { ok: false, error };
+    }
+  }
+
+  async function runSubmit(): Promise<SubmitOutcome> {
     trackStartOnce(true);
     // Validate the whole form first — never hit the network when invalid.
     const validation = validateForm();
@@ -574,6 +807,10 @@ export function createFormStore(
       return { ok: false };
     }
 
+    // One immutable snapshot of what is submitted and priced.
+    const values = state.values;
+    const print = fingerprint(snapshot(values));
+
     setState({
       status: 'submitting',
       isSubmitting: true,
@@ -584,29 +821,90 @@ export function createFormStore(
     });
 
     try {
-      const result = await client.submit(
+      const field = schema.fields.find(
+        (f) => isChargingPaymentField(f) && state.visibleFieldNames.includes(f.name)
+      );
+      let paymentKey: string | undefined;
+      if (field) {
+        if (!schema.settings.payment) {
+          throw paymentFailure(field.name, 'Card payments are not available for this form.');
+        }
+        const earlier = readAttempt();
+        if (earlier?.session && client.checkPayment) {
+          // Back from Checkout without its return (the browser's back button, a
+          // reload): release that session first, or show its payment if it
+          // went through. It can never be paid after this.
+          let check: { status: string; amount: number; currency: string } | null = null;
+          try {
+            check = await client.checkPayment(schema.slug, {
+              session: earlier.session,
+              cancel: true,
+            });
+          } catch (err) {
+            if (!isFormFlowError(err) || err.code !== 'not_found') {
+              throw paymentFailure(
+                field.name,
+                'We could not check your earlier payment. Please try again.'
+              );
+            }
+          }
+          if (check && SETTLED.includes(check.status)) {
+            return settlePayment(check, earlier.session, values);
+          }
+        }
+        // Same values: the same attempt (and submission) on the server.
+        paymentKey = earlier && earlier.values === print ? earlier.key : newPaymentKey();
+        // Durable before the request: a reload during it resubmits the same attempt.
+        keepAttempt({ key: paymentKey, values: print });
+      }
+
+      const response = await client.submit(
         schema.slug,
         {
           schema,
-          values: state.values,
+          values,
           honeypotValue: honeypotValueFor(),
           captchaTokens: { ...captchaTokens },
+          ...(paymentKey ? { paymentKey } : {}),
         },
         {
           onUploadProgress: (pct) => setState({ uploadProgress: pct }),
         }
       );
 
+      if (field) {
+        const info = response.payment;
+        if (!info) {
+          // A payable form whose submit started no payment (e.g. a plugin
+          // without Stripe payments behind this schema): say so.
+          throw paymentFailure(
+            field.name,
+            'The form was saved, but no payment was started. Please contact the site owner.'
+          );
+        }
+        if (info.url && info.session) {
+          keepAttempt({ key: paymentKey!, values: print, session: info.session });
+          setState({
+            payment: { status: 'redirecting', error: null, amount: info.amount, currency: info.currency },
+          });
+          redirected = { ok: true, result: response };
+          (options.redirectToCheckout ?? redirectTo)(info.url);
+          return redirected;
+        }
+        // Nothing left to pay: this attempt was already paid.
+        return settlePayment(info, info.session ?? '', values);
+      }
+
       setState({
         status: 'success',
         isSubmitting: false,
-        result,
+        result: response,
         submitError: null,
         uploadProgress: null,
         resumeToken: null,
       });
-      options.onSubmitSuccess?.(result, state.values);
-      return { ok: true, result };
+      options.onSubmitSuccess?.(response, values);
+      return { ok: true, result: response };
     } catch (err) {
       const error = isFormFlowError(err)
         ? err
@@ -615,9 +913,9 @@ export function createFormStore(
             { code: 'unknown', status: 0, cause: err }
           );
 
-      // Merge server validation errors into the field error map.
+      // Merge server validation and payment errors into the field error map.
       const mergedErrors =
-        error.code === 'validation'
+        error.code === 'validation' || error.code === 'payment_failed'
           ? { ...state.errors, ...(error.fieldErrors ?? {}) }
           : state.errors;
 
@@ -664,6 +962,14 @@ export function createFormStore(
 
   /* ---------------- public store ---------------- */
 
+  if (
+    options.handlePaymentReturn !== false &&
+    typeof location !== 'undefined' &&
+    readCheckoutReturn(schema.slug, location.search)
+  ) {
+    void checkPaymentReturn();
+  }
+
   return {
     schema,
     getState: () => state,
@@ -692,5 +998,6 @@ export function createFormStore(
     savePartial,
     loadPartial,
     geocode,
+    checkPaymentReturn,
   };
 }

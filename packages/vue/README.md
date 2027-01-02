@@ -210,6 +210,10 @@ For an address field with the map on (`hasAddressMap(field)`, Pro), install `lea
 
 Nothing loads until the visitor clicks **Show map** or **Find on map**. Then your loader runs and tiles come from `settings.map.tileUrl`; apps without a map build without Leaflet. A pin turns the value into `{ address, lat, lng }`, and `inputProps` keep editing only the text. **Find on map** asks the plugin once per click, and the plugin geocodes on the server. Props: `tileUrl`, `attribution`, `height`, and `labels` (see `DEFAULT_ADDRESS_MAP_LABELS`). The same details as the [React docs](../react/README.md#address-map) apply.
 
+## Card payments
+
+For a payment field with an amount and currency (`isChargingPaymentField(field)`, Pro, plugin 1.11.0+) there is nothing to render: `submit()` sends the form, the plugin stores it as awaiting payment, and the store sends the visitor to Stripe Checkout (`redirectToCheckout` option). On the field's success or cancel URL (the page with the form), the store reads the session's real state and shows it in `state.payment` and `state.errors[name]` (`handlePaymentReturn`, default on); `processing` is not paid yet. Submitting the same values again is the same submission, with its open session reused or exactly one new one. The same details as the [React docs](../react/README.md#card-payments) apply.
+
 ## Captcha
 
 The schema exposes the reCAPTCHA **site key** + version but never secret keys.

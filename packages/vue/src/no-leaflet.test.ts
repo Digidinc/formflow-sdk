@@ -2,8 +2,9 @@
 import { build } from 'esbuild';
 import { expect, it } from 'vitest';
 
-// A map-free app bundles the SDK without Leaflet installed: no SDK code may
-// reference the `leaflet` module (a dynamic import() is resolved by bundlers too).
+// An app without a map or payments bundles the SDK without Leaflet or Stripe.js
+// installed: no SDK code may reference those modules at runtime (a dynamic
+// import() is resolved by bundlers too); types only are fine.
 it('builds without leaflet', async () => {
   const result = build({
     entryPoints: ['src/index.ts'],
@@ -17,7 +18,7 @@ it('builds without leaflet', async () => {
       {
         name: 'no-leaflet',
         setup(b) {
-          b.onResolve({ filter: /^leaflet(\/|$)/ }, () => ({ errors: [{ text: 'leaflet is not installed' }] }));
+          b.onResolve({ filter: /^(leaflet|@stripe\/stripe-js)(\/|$)/ }, (args) => ({ errors: [{ text: `${args.path} is not installed` }] }));
         },
       },
     ],

@@ -17,6 +17,8 @@ export type FormFlowErrorCode =
   | 'bad_request'
   | 'captcha'
   | 'payment_required'
+  /** The card payment was declined, failed, or could not start (message from Stripe). */
+  | 'payment_failed'
   | 'forbidden'
   | 'not_found'
   | 'payload_too_large'

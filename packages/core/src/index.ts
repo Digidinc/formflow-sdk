@@ -36,6 +36,9 @@ export type {
   FormSettings,
   FormSchema,
   PublicMapConfig,
+  PublicPaymentConfig,
+  SubmitPayment,
+  PaymentStatus,
   AddressLocation,
   GeocodeResult,
   // values / errors / results
@@ -111,6 +114,22 @@ export {
   type FindAddressResult,
 } from './address-map';
 
+/* ---- payments (Stripe Checkout) ---- */
+export {
+  PAYMENT_KEY_FIELD,
+  isChargingPaymentField,
+  paymentFieldConfig,
+  paymentAmount,
+  toMinorUnits,
+  checkAmount,
+  type AmountCheck,
+  formatMinorAmount,
+  newPaymentKey,
+  readCheckoutReturn,
+  type CheckoutReturn,
+  type PaymentFieldConfig,
+} from './payment';
+
 /* ---- rating / NPS scale ---- */
 export { parseRatingNumber, ratingScale, RATING_SCALE_LIMITS, DEFAULT_RATING_SCALE } from './rating';
 
@@ -172,4 +191,5 @@ export {
   type FieldListOptions,
   type ValidateOn,
   type RevalidateOn,
+  type PaymentState,
 } from './store';
