@@ -108,8 +108,10 @@ export function inputProps(
   // An address may carry a map pin ({ address, lat, lng }); text controls edit
   // only its text and keep the pin.
   const isAddress = field.type === 'address';
+  // Only text edits the address text; a structured value from a custom input
+  // (e.g. { street, city } via v-model) passes through unchanged.
   const setText = (text: unknown) =>
-    handlers.setValue(isAddress ? setAddressText(status.value, String(text)) : text);
+    handlers.setValue(isAddress && typeof text === 'string' ? setAddressText(status.value, text) : text);
   return {
     id: ids.inputId,
     name: field.name,

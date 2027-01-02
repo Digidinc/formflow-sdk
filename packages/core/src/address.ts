@@ -29,6 +29,16 @@ export function addressLocationError(value: Record<string, unknown>): string | n
     : 'Address location must be a valid latitude and longitude';
 }
 
+/**
+ * Whether an address value carries a pin (`lat` or `lng` set, valid or not).
+ * Only such values use the map's object semantics; unpinned values are sent
+ * and compared exactly as before the map existed.
+ */
+export function hasAddressPin(value: unknown): value is Record<string, unknown> {
+  if (!isRecord(value)) return false;
+  return (value.lat !== undefined && value.lat !== null) || (value.lng !== undefined && value.lng !== null);
+}
+
 /** The pin of an address value, or `null`. */
 export function getAddressLocation(value: unknown): AddressLocation | null {
   if (!isRecord(value)) return null;

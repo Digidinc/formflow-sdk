@@ -1,5 +1,6 @@
 /** Conditional-visibility logic shared with the FormFlow Strapi plugin. */
 
+import { hasAddressPin } from './address';
 import type { ConditionalRule } from './types';
 import { isLayoutField } from './constants';
 import { conditionalComparable } from './rating';
@@ -16,10 +17,11 @@ export function isEmptyValue(value: unknown): boolean {
   return false;
 }
 
-/** Text of an address value for conditions: the string, or an object's `address` (else its string parts). Server parity. */
+/** Text of a pinned address for conditions: its `address` (else its string parts); anything else is unchanged. Server parity. */
 function addressConditionText(value: unknown): unknown {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-  const { address, lat: _lat, lng: _lng, ...parts } = value as Record<string, unknown>;
+  // Unpinned values keep the legacy comparison exactly (released plugins rely on it).
+  if (!hasAddressPin(value)) return value;
+  const { address, lat: _lat, lng: _lng, ...parts } = value;
   if (typeof address === 'string') return address;
   return Object.values(parts)
     .filter((part) => typeof part === 'string')

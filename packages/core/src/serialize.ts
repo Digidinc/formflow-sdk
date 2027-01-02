@@ -18,6 +18,7 @@ import {
   RESUME_TOKEN_FIELD,
   STEP_INDICATOR_FIELD,
 } from './constants';
+import { hasAddressPin } from './address';
 import { partitionFieldsByVisibility } from './conditional';
 import { isLayoutField } from './constants';
 import { isFile } from './file-rules';
@@ -80,6 +81,8 @@ export function valuesAsSent(schema: FormSchema, values: FormValues): FormValues
     if (field.type === 'file' || isLayoutField(field.type) || fieldFormula(field)) continue;
     const value = values[field.name];
     if (value === undefined) continue;
+    // A pinned address goes out as JSON and the plugin reads it back as the object.
+    if (field.type === 'address' && hasAddressPin(value)) continue;
     text[field.name] = Array.isArray(value) ? value.map(toPart) : toPart(value);
   }
   return text;
@@ -179,9 +182,10 @@ export function buildSubmitData(
       continue;
     }
 
-    // Multipart is text-only: send an address object (text + map pin) as JSON,
-    // which the plugin parses back.
-    if (field.type === 'address' && value && typeof value === 'object' && !Array.isArray(value)) {
+    // Multipart is text-only: send a pinned address (text + map pin) as JSON,
+    // which the plugin parses back. Unpinned values keep their legacy text form,
+    // the same text released plugins read.
+    if (field.type === 'address' && hasAddressPin(value)) {
       formData.append(field.name, JSON.stringify(value));
       continue;
     }

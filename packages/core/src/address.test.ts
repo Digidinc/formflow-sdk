@@ -16,6 +16,7 @@ import {
   type FormSchema,
 } from './index';
 import { field } from './__fixtures__/forms';
+import { buildStepValidationBody, valuesAsSent } from './serialize';
 
 // A tiny fake of the Leaflet API surface mountAddressMap uses.
 const leaflet = vi.hoisted(() => {
@@ -125,6 +126,65 @@ describe('address values', () => {
   });
 });
 
+describe('multipart forms read a pinned address as the object the plugin decodes', () => {
+  // A file field makes every submit multipart; `note` shows when the address contains "Main".
+  const form: FormSchema = {
+    ...mapForm,
+    fields: [
+      ...mapForm.fields,
+      field({
+        type: 'text',
+        name: 'note',
+        label: 'Note',
+        order: 2,
+        conditional: { field: 'where', operator: 'contains', value: 'Main' },
+      }),
+    ],
+  };
+  const pinned = { address: '1 Main St', lat: 1, lng: 2 };
+
+  it('keeps the pinned object for visibility, step validation and the submit', () => {
+    const values = { where: pinned, note: 'ring twice', doc: undefined };
+    expect(valuesAsSent(form, values).where).toEqual(pinned);
+    const step = buildStepValidationBody(form, values, 0);
+    expect(step.where).toEqual(pinned);
+    expect(step.note).toBe('ring twice');
+    const data = buildSubmitData(form, values);
+    expect(data.isMultipart).toBe(true);
+    if (data.isMultipart) {
+      expect(JSON.parse(String(data.formData.get('where')))).toEqual(pinned);
+      expect(data.formData.get('note')).toBe('ring twice');
+    }
+  });
+
+  it('keeps the legacy text for unpinned objects, as released plugins read them', () => {
+    const legacy = { street: '2 Main St', city: 'Springfield' };
+    const values = { where: legacy, note: 'x' };
+    expect(valuesAsSent(form, values).where).toBe('[object Object]');
+    const step = buildStepValidationBody(form, values, 0);
+    expect(step.where).toBe('[object Object]');
+    expect('note' in step).toBe(false);
+    const data = buildSubmitData(form, values);
+    if (data.isMultipart) {
+      expect(data.formData.get('where')).toBe('[object Object]');
+      expect(data.formData.has('note')).toBe(false);
+    }
+  });
+});
+
+describe('conditions on unpinned addresses keep the legacy semantics', () => {
+  it('compare the raw value exactly as before', () => {
+    const rule = (operator: string, value?: string) => ({ field: 'where', operator, value }) as any;
+    const legacy = { where: { street: '2 Main St', city: 'Springfield' } };
+    expect(evaluateConditional(rule('contains', 'Springfield'), legacy, 'address')).toBe(false);
+    expect(evaluateConditional(rule('equals', '[object Object]'), legacy, 'address')).toBe(true);
+    expect(evaluateConditional(rule('equals', '[object Object]'), { where: { address: '1 Main St' } }, 'address')).toBe(true);
+    expect(
+      evaluateConditional(rule('contains', 'Springfield'), { where: { ...legacy.where, lat: 1, lng: 2 } }, 'address')
+    ).toBe(true);
+  });
+});
+
 describe('geocode', () => {
   const okFetch = (body: unknown, status = 200) =>
     vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
@@ -203,6 +263,49 @@ describe('geocode', () => {
     release[0](answer(3));
     expect(await older).toBe('stale');
     expect(store.getState().values.where).toEqual({ address: 'New Street', lat: 2, lng: 2 });
+  });
+
+  it('ignores a late answer after the pin was placed, dragged or removed by hand', async () => {
+    let release: Array<(r: Response) => void> = [];
+    const fetch = vi.fn((url: string) =>
+      String(url).includes('/geocode')
+        ? new Promise<Response>((resolve) => release.push(resolve))
+        : Promise.resolve(new Response(null, { status: 204 }))
+    );
+    const store = createFormStore(mapForm, { client: createFormFlowClient({ baseUrl: '', fetch: fetch as any }) });
+    const answer = () =>
+      new Response(JSON.stringify({ data: [{ label: 'x', lat: 9, lng: 9 }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+
+    // Manual placement while the search runs.
+    store.setFieldValue('where', '1 Main St');
+    const placed = findAddressOnMap(store, 'where');
+    await settle();
+    store.setFieldValue('where', setAddressLocation(store.getState().values.where, { lat: 1, lng: 1 }));
+    release[0](answer());
+    expect(await placed).toBe('stale');
+    expect(store.getState().values.where).toEqual({ address: '1 Main St', lat: 1, lng: 1 });
+
+    // Manual drag of an existing pin.
+    release = [];
+    const dragged = findAddressOnMap(store, 'where');
+    await settle();
+    store.setFieldValue('where', setAddressLocation(store.getState().values.where, { lat: 2, lng: 2 }));
+    release[0](answer());
+    expect(await dragged).toBe('stale');
+    expect(store.getState().values.where).toEqual({ address: '1 Main St', lat: 2, lng: 2 });
+
+    // Manual removal.
+    release = [];
+    const removed = findAddressOnMap(store, 'where');
+    await settle();
+    store.setFieldValue('where', setAddressLocation(store.getState().values.where, null));
+    release[0](answer());
+    expect(await removed).toBe('stale');
+    expect(store.getState().values.where).toBe('1 Main St');
   });
 });
 

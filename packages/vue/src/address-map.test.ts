@@ -41,6 +41,39 @@ const schema: FormSchema = {
   },
 };
 
+describe('address prop getters', () => {
+  it('pass a structured value from a custom input through unchanged', async () => {
+    let props: any;
+    const App = defineComponent({
+      setup: () => () =>
+        h(FormFlow, { form: schema, options: { client: createFormFlowClient({ baseUrl: '', fetch: vi.fn() as any }) } }, {
+          default: () =>
+            h(FormFlowField, { name: 'where' }, {
+              default: (fld: any) => {
+                props = fld;
+                return h('pre', { 'data-testid': 'value' }, JSON.stringify(fld.value.value));
+              },
+            }),
+        }),
+    });
+    const view = render(App);
+    props.inputProps.value['onUpdate:value']({ street: '1 Main St', city: 'Springfield' });
+    await waitFor(() =>
+      expect(JSON.parse(view.getByTestId('value').textContent || 'null')).toEqual({
+        street: '1 Main St',
+        city: 'Springfield',
+      })
+    );
+    // Text still edits only the address text of a pinned value.
+    props.inputProps.value['onUpdate:value']({ address: 'a', lat: 1, lng: 2 });
+    await waitFor(() => expect(view.getByTestId('value').textContent).toContain('"lat":1'));
+    props.inputProps.value['onUpdate:value']('b');
+    await waitFor(() =>
+      expect(JSON.parse(view.getByTestId('value').textContent || 'null')).toEqual({ address: 'b', lat: 1, lng: 2 })
+    );
+  });
+});
+
 describe('<FormFlowAddressMap>', () => {
   it('loads Leaflet only on click, pins, keeps the text, and geocodes on request', async () => {
     const fetch = vi.fn(async () =>

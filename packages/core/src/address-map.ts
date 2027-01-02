@@ -11,7 +11,7 @@
 
 import type * as Leaflet from 'leaflet';
 import type { LatLng, Marker } from 'leaflet';
-import { setAddressLocation } from './address';
+import { getAddressLocation, setAddressLocation } from './address';
 import { isFormFlowError } from './errors';
 import type { FormFlowStore } from './store';
 import type { AddressLocation } from './types';
@@ -116,7 +116,7 @@ export async function mountAddressMap(
   };
 }
 
-/** Outcome of {@link findAddressOnMap}; `'stale'` means the text changed meanwhile, so nothing was pinned. */
+/** Outcome of {@link findAddressOnMap}; `'stale'` means the text or pin changed meanwhile, so nothing was pinned. */
 export type FindAddressResult = 'found' | 'not_found' | 'busy' | 'failed' | 'stale';
 
 /** Parts of a structured address that make up a search, in order. */
@@ -159,11 +159,20 @@ export async function findAddressOnMap(
 ): Promise<FindAddressResult> {
   const query = searchText(store.getState().values[name]);
   if (query.length < 3) return 'not_found';
+  const pinAtStart = JSON.stringify(getAddressLocation(store.getState().values[name]));
   const ticket = (searches.get(store)?.get(name) ?? 0) + 1;
   if (!searches.has(store)) searches.set(store, new Map());
   searches.get(store)!.set(name, ticket);
-  const current = () =>
-    searches.get(store)?.get(name) === ticket && searchText(store.getState().values[name]) === query;
+  // Still the latest search, for the same text, with the pin untouched (no
+  // manual placement, drag or removal) since it started.
+  const current = () => {
+    const value = store.getState().values[name];
+    return (
+      searches.get(store)?.get(name) === ticket &&
+      searchText(value) === query &&
+      JSON.stringify(getAddressLocation(value)) === pinAtStart
+    );
+  };
   try {
     const [first] = await store.geocode(query);
     if (!current()) return 'stale';
