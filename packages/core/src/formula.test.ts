@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { FORMULA_MAX_DEPTH, FORMULA_MAX_LENGTH, parseFormula, resolveFormulas } from './formula';
+import {
+  FORMULA_MAX_DEPTH,
+  FORMULA_MAX_LENGTH,
+  evaluateFormula,
+  parseFormula,
+  resolveFormulas,
+} from './formula';
 import { partitionFieldsByVisibility } from './conditional';
 import { createFormStore } from './store';
 import { buildSubmitData } from './serialize';
@@ -39,12 +45,12 @@ describe('formula evaluator (shared vectors with the plugin server)', () => {
   const groups = vectors.resolve as unknown as Array<{
     name: string;
     fields: FormField[];
-    cases: Array<[Record<string, unknown>, Record<string, unknown>]>;
+    cases: Array<[Record<string, unknown>, Record<string, unknown>, string[]?]>;
   }>;
   it.each(groups.map((group) => [group.name, group] as const))(
     'resolves formulas and visibility together: %s',
     (_name, group) => {
-      for (const [values, expected] of group.cases) {
+      for (const [values, expected, visibleNames] of group.cases) {
         const results = resolveFormulas(
           group.fields,
           values,
@@ -53,9 +59,23 @@ describe('formula evaluator (shared vectors with the plugin server)', () => {
         expect(Object.fromEntries(Object.keys(expected).map((n) => [n, results.get(n)]))).toEqual(
           expected
         );
+        if (visibleNames) {
+          // What the store evaluates: results written into the values, "no value" as null.
+          const live = { ...values, ...Object.fromEntries(results) };
+          expect(
+            partitionFieldsByVisibility(group.fields, live).visible.map((f) => f.name)
+          ).toEqual(visibleNames);
+        }
       }
     }
   );
+
+  it('never lets a non-finite value from the read callback into a formula', () => {
+    const parsed = parseFormula('min(a, 1)');
+    if (!parsed.ok) throw new Error('parse');
+    expect(evaluateFormula(parsed.ast, () => Infinity)).toBeNull();
+    expect(evaluateFormula(parsed.ast, () => -Infinity)).toBeNull();
+  });
 
   it('resolves long chains without recursion across fields', () => {
     const chain = [{ type: 'number', name: 'c0' }];
@@ -112,7 +132,7 @@ describe('store: calculated fields', () => {
   it('computes formulas from defaults and keeps them live', () => {
     const store = createFormStore(orderForm, { client: client() });
     expect(store.getState().values.total).toBe(0);
-    expect(store.getState().values.per_item).toBe('');
+    expect(store.getState().values.per_item).toBeNull();
 
     store.setFieldValue('qty', '3');
     expect(store.getState().values.total).toBe(7.5);
@@ -126,7 +146,7 @@ describe('store: calculated fields', () => {
     expect(store.getState().values.fee).toBe('1');
 
     store.setFieldValue('qty', 'abc');
-    expect(store.getState().values.total).toBe('');
+    expect(store.getState().values.total).toBeNull();
   });
 
   it('keeps formula fields read-only and leaves formula-less ones to the app', () => {
@@ -211,6 +231,67 @@ describe('store: calculated fields', () => {
     store.setFieldValue('qty', '2');
     expect(store.getState().values.total).toBe(0.5);
     expect(store.getState().errors.total).toBeUndefined();
+  });
+
+  it('keeps a contains-empty rule hidden while a result is missing, as the server does', () => {
+    const schema = {
+      ...orderForm,
+      fields: [
+        field({ type: 'number', name: 'qty', label: 'Qty' }),
+        field({ type: 'calculated', name: 'total', label: 'Total', attributes: { formula: '1 / qty' } }),
+        field({
+          type: 'number',
+          name: 'fee',
+          label: 'Fee',
+          required: true,
+          conditional: { field: 'total', operator: 'contains', value: '' },
+        }),
+      ],
+    };
+    const store = createFormStore(schema, { client: client(), initialValues: { qty: '0' } });
+    expect(store.getState().values.total).toBeNull();
+    expect(store.getState().visibleFieldNames).toEqual(['qty', 'total']);
+    expect(store.validateForm().valid).toBe(true);
+  });
+
+  it('evaluates rules on the values as sent when the submit is multipart', () => {
+    // A number typed into a number field is 12 in state but '12' in multipart,
+    // and `contains` matches only the text (as released on the server).
+    const schema = {
+      ...orderForm,
+      fields: [
+        field({ type: 'file', name: 'doc', label: 'Doc' }),
+        field({ type: 'number', name: 'x1', label: 'x1' }),
+        field({ type: 'calculated', name: 'c1', label: 'c1', attributes: { formula: 'x1 * 2' } }),
+        field({
+          type: 'number',
+          name: 'x2',
+          label: 'x2',
+          required: true,
+          conditional: { field: 'x1', operator: 'contains', value: '1' },
+        }),
+        field({
+          type: 'number',
+          name: 'x3',
+          label: 'x3',
+          required: true,
+          conditional: { field: 'c1', operator: 'contains', value: '2' },
+        }),
+      ],
+    };
+    const store = createFormStore(schema, { client: client(), initialValues: { x1: 12 } });
+    // JSON: 12 is a number, so neither rule matches (server agrees: it gets 12).
+    expect(store.getState().visibleFieldNames).toEqual(['doc', 'x1', 'c1']);
+    // With a file the submit is multipart: x1 arrives as '12' and reveals x2 on
+    // the server, so it is revealed (and required) here too. c1 is computed by
+    // the server as the number 24, so x3 stays hidden on both sides.
+    store.setFieldValue('doc', new File(['x'], 'a.txt', { type: 'text/plain' }));
+    expect(store.getState().visibleFieldNames).toEqual(['doc', 'x1', 'c1', 'x2']);
+    expect(store.validateForm().errors.x2).toEqual(['x2 is required']);
+    const sent = buildSubmitData(schema, { ...store.getState().values, x2: 5 });
+    expect(sent.isMultipart).toBe(true);
+    expect(sent.formData?.get('x2')).toBe('5');
+    expect(sent.formData?.get('x3')).toBeNull();
   });
 
   it('changes nothing for schemas without formulas (older plugins)', () => {

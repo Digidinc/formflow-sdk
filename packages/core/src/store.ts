@@ -26,6 +26,7 @@ import type {
 import { DEFAULT_HONEYPOT_FIELD, isLayoutField } from './constants';
 import { partitionFieldsByVisibility } from './conditional';
 import { fieldFormula, resolveFormulas } from './formula';
+import { valuesAsSent } from './serialize';
 import {
   validateFields,
   validateFiles,
@@ -226,7 +227,7 @@ export function createFormStore(
   let state: FormFlowState = makeInitialState(buildInitialValues(options.initialValues));
 
   /**
-   * Set every calculated field that has a formula to its live result ('' for
+   * Set every calculated field that has a formula to its live result (null for
    * "no value"). Formula fields are read-only: the app cannot override them.
    */
   const formulaNames = schema.fields.filter((f) => fieldFormula(f)).map((f) => f.name);
@@ -235,11 +236,12 @@ export function createFormStore(
     const results = resolveFormulas(
       schema.fields,
       values,
-      (fields, current) => partitionFieldsByVisibility(fields, current).visible
+      (fields, current) => partitionFieldsByVisibility(fields, valuesAsSent(schema, current)).visible
     );
     if (results.size === 0) return values;
     const next = { ...values };
-    for (const [name, result] of results) next[name] = result ?? '';
+    // A missing result is null, as on the server (never '', which rules treat differently).
+    for (const [name, result] of results) next[name] = result;
     return next;
   }
 
@@ -266,7 +268,7 @@ export function createFormStore(
 
   /** Names of currently-visible, non-layout fields. */
   function computeVisibleFieldNames(values: FormValues): string[] {
-    const { visible } = partitionFieldsByVisibility(schema.fields, values);
+    const { visible } = partitionFieldsByVisibility(schema.fields, valuesAsSent(schema, values));
     return visible
       .filter((field) => !isLayoutField(field.type))
       .map((field) => field.name);
@@ -291,7 +293,7 @@ export function createFormStore(
   function visibilityFilter(options?: FieldListOptions): (field: FormField) => boolean {
     const visible = new Set(state.visibleFieldNames);
     const layout = options?.includeLayout
-      ? new Set(partitionFieldsByVisibility(schema.fields, state.values).visible)
+      ? new Set(partitionFieldsByVisibility(schema.fields, valuesAsSent(schema, state.values)).visible)
       : undefined;
     return (field) =>
       isLayoutField(field.type) ? (layout?.has(field) ?? false) : visible.has(field.name);
@@ -433,8 +435,8 @@ export function createFormStore(
     if (!state.visibleFieldNames.includes(name)) return [];
     const result =
       field.type === 'file'
-        ? validateFiles([field], state.values, schema.fields)
-        : validateFields([field], state.values, schema.fields);
+        ? validateFiles([field], valuesAsSent(schema, state.values), schema.fields)
+        : validateFields([field], valuesAsSent(schema, state.values), schema.fields);
     return result.errors[name] ?? [];
   }
 
@@ -446,7 +448,7 @@ export function createFormStore(
   }
 
   function validateForm(): ValidationResult {
-    const result = validateFormFields(schema.fields, state.values);
+    const result = validateFormFields(schema.fields, valuesAsSent(schema, state.values));
     setState({ errors: result.errors });
     return result;
   }
@@ -457,7 +459,7 @@ export function createFormStore(
     if (!step) return { valid: true, errors: {} };
     // Validate only this step's fields (matched by id or name), against the full
     // data — identical to the server's validateSubset.
-    const result = validateSubset(schema.fields, step.fields, state.values);
+    const result = validateSubset(schema.fields, step.fields, valuesAsSent(schema, state.values));
     // Merge step errors into state (without clobbering other steps' errors).
     const nextErrors = { ...state.errors, ...result.errors };
     // Drop any now-passing fields belonging to this step.

@@ -275,7 +275,8 @@ function evaluateNode(node: FormulaNode, read: (name: string) => number): number
     case 'num':
       return node.value;
     case 'ref':
-      return read(node.name);
+      // A reader may hand back Infinity; only finite numbers enter a formula.
+      return finite(read(node.name));
     case 'neg':
       return -evaluateNode(node.arg, read);
     case 'bin': {
@@ -362,31 +363,67 @@ function dependencies(fields: FormulaField[]): Map<string, string[]> {
   return deps;
 }
 
-/**
- * Kahn's algorithm: names in dependency order, plus the names that never become
- * ready (members of a cycle or downstream of one). Iterative, so a long chain
- * of fields never grows the call stack.
- */
-function dependencyOrder(deps: Map<string, string[]>): { order: string[]; stuck: Set<string> } {
-  const waiting = new Map<string, number>();
-  const dependents = new Map<string, string[]>();
-  for (const [name, needs] of deps) {
-    waiting.set(name, needs.length);
-    for (const need of needs) dependents.set(need, [...(dependents.get(need) ?? []), name]);
-  }
-  const ready = [...deps.keys()].filter((name) => waiting.get(name) === 0);
-  const order: string[] = [];
-  while (ready.length > 0) {
-    const name = ready.shift()!;
-    order.push(name);
-    for (const next of dependents.get(name) ?? []) {
-      const left = (waiting.get(next) ?? 0) - 1;
-      waiting.set(next, left);
-      if (left === 0) ready.push(next);
+/** A path name -> ... -> name inside `within`, or undefined (iterative BFS). */
+function cycleThrough(
+  name: string,
+  deps: Map<string, string[]>,
+  within: Set<string>
+): string[] | undefined {
+  const parent = new Map<string, string>();
+  const queue = [name];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const next of deps.get(current) ?? []) {
+      if (!within.has(next)) continue;
+      if (next === name) {
+        const path = [current];
+        while (path[0] !== name) path.unshift(parent.get(path[0])!);
+        return [...path, name];
+      }
+      if (!parent.has(next)) {
+        parent.set(next, current);
+        queue.push(next);
+      }
     }
   }
+  return undefined;
+}
+
+/**
+ * Kahn's algorithm: names in dependency order. Iterative, so a long chain of
+ * fields never grows the call stack. Members of a cycle (formulas or
+ * conditional rules, e.g. a grandfathered conditional loop) are returned in
+ * `cyclic` and left out of the order; everything downstream of a cycle is still
+ * ordered, treating the cycle members as resolved.
+ */
+function dependencyOrder(deps: Map<string, string[]>): { order: string[]; cyclic: Set<string> } {
+  const kahn = (names: string[], resolved: Set<string>) => {
+    const waiting = new Map<string, number>();
+    const dependents = new Map<string, string[]>();
+    for (const name of names) {
+      const needs = (deps.get(name) ?? []).filter((need) => !resolved.has(need));
+      waiting.set(name, needs.length);
+      for (const need of needs) dependents.set(need, [...(dependents.get(need) ?? []), name]);
+    }
+    const ready = names.filter((name) => waiting.get(name) === 0);
+    const order: string[] = [];
+    while (ready.length > 0) {
+      const name = ready.shift()!;
+      order.push(name);
+      for (const next of dependents.get(name) ?? []) {
+        const left = (waiting.get(next) ?? 0) - 1;
+        waiting.set(next, left);
+        if (left === 0) ready.push(next);
+      }
+    }
+    return order;
+  };
+  const order = kahn([...deps.keys()], new Set());
   const done = new Set(order);
-  return { order, stuck: new Set([...deps.keys()].filter((name) => !done.has(name))) };
+  const stuck = new Set([...deps.keys()].filter((name) => !done.has(name)));
+  const cyclic = new Set([...stuck].filter((name) => cycleThrough(name, deps, stuck)));
+  const downstream = [...stuck].filter((name) => !cyclic.has(name));
+  return { order: [...order, ...kahn(downstream, new Set([...done, ...cyclic]))], cyclic };
 }
 
 /**

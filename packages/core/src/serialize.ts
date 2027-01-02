@@ -21,6 +21,7 @@ import {
 import { partitionFieldsByVisibility } from './conditional';
 import { isLayoutField } from './constants';
 import { isFile } from './file-rules';
+import { fieldFormula } from './formula';
 
 /** Extra fields the caller can fold into the submit payload. */
 export interface BuildSubmitDataExtras {
@@ -55,6 +56,31 @@ function toPart(value: unknown): string {
   return String(value);
 }
 
+const holdsFile = (value: unknown): boolean =>
+  Array.isArray(value) ? value.some((f) => isFile(f)) : isFile(value);
+
+/**
+ * The values as the plugin will read them. A multipart submit (a visible file
+ * field holds a File) sends every scalar as text, so conditional rules and
+ * validation must see that text too: `12` typed into a number field arrives as
+ * `'12'`, and `contains` treats the two differently. Formula fields keep their
+ * computed values because the server computes them itself. For a JSON submit
+ * (and whenever no file field holds a File) `values` is returned unchanged.
+ */
+export function valuesAsSent(schema: FormSchema, values: FormValues): FormValues {
+  const fileFields = schema.fields.filter((f) => f.type === 'file' && holdsFile(values[f.name]));
+  if (fileFields.length === 0) return values;
+  const text: FormValues = { ...values };
+  for (const field of schema.fields) {
+    if (field.type === 'file' || isLayoutField(field.type) || fieldFormula(field)) continue;
+    const value = values[field.name];
+    if (value === undefined) continue;
+    text[field.name] = Array.isArray(value) ? value.map(toPart) : toPart(value);
+  }
+  const { visible } = partitionFieldsByVisibility(schema.fields, text);
+  return fileFields.some((field) => visible.includes(field)) ? text : values;
+}
+
 /**
  * Build the submit payload for a form.
  *
@@ -70,16 +96,13 @@ export function buildSubmitData(
   const { honeypotValue, captchaTokens, stepIndicator, resumeToken } = extras;
 
   // The set of fields whose values are eligible for the payload: visible,
-  // non-layout. Visibility is evaluated against the full `values` object.
-  const { visible } = partitionFieldsByVisibility(schema.fields, values);
+  // non-layout, evaluated on the values as the server will read them.
+  // Multipart is required when a visible file field holds a real File, which is
+  // exactly when `valuesAsSent` switches to the text form.
+  const sent = valuesAsSent(schema, values);
+  const isMultipart = sent !== values;
+  const { visible } = partitionFieldsByVisibility(schema.fields, sent);
   const includedFields = visible.filter((field) => !isLayoutField(field.type));
-
-  // Multipart is required when any visible file field holds a real File.
-  const isMultipart = includedFields.some((field) => {
-    if (field.type !== 'file') return false;
-    const v = values[field.name];
-    return Array.isArray(v) ? v.some((f) => isFile(f)) : isFile(v);
-  });
 
   // Control fields (honeypot/captcha/step/resume) appended after values.
   const honeypotEntry = resolveHoneypot(schema, honeypotValue);
