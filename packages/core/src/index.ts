@@ -114,7 +114,7 @@ export {
   type FindAddressResult,
 } from './address-map';
 
-/* ---- card payments (Stripe Payment Element) ---- */
+/* ---- payments (Stripe Checkout) ---- */
 export {
   PAYMENT_KEY_FIELD,
   isChargingPaymentField,
@@ -124,14 +124,10 @@ export {
   checkAmount,
   type AmountCheck,
   formatMinorAmount,
-  mountPaymentElement,
   newPaymentKey,
+  readCheckoutReturn,
+  type CheckoutReturn,
   type PaymentFieldConfig,
-  type StripeLoader,
-  type PaymentController,
-  type PaymentConfirmResult,
-  type PaymentElementHandle,
-  type MountPaymentElementOptions,
 } from './payment';
 
 /* ---- rating / NPS scale ---- */

@@ -42,7 +42,6 @@ export {
   DEFAULT_ADDRESS_MAP_LABELS,
   type AddressMapLabels,
 } from './FormFlowAddressMap';
-export { FormFlowPaymentElement } from './FormFlowPaymentElement';
 
 /* ---- composables ---- */
 export {

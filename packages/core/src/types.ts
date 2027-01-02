@@ -170,6 +170,10 @@ export interface FormField {
     amountField?: string;
     /** Charging payment field: the payment's description in Stripe. */
     description?: string;
+    /** Charging payment field: the page Stripe Checkout returns to after payment. */
+    successUrl?: string;
+    /** Charging payment field: the page Stripe Checkout returns to when not paid. */
+    cancelUrl?: string;
   };
 }
 
@@ -220,10 +224,10 @@ export interface FormSettings {
   spam: PublicSpamConfig;
 }
 
-/** The public part of the plugin's Stripe connection. Never a secret key. */
+/** The public part of the plugin's Stripe connection: visitors pay on Stripe Checkout. Never a key. */
 export interface PublicPaymentConfig {
   provider: 'stripe';
-  publishableKey: string;
+  checkout?: true;
 }
 
 /** Map settings of a form with an address map (plugin config `map`). */
@@ -283,9 +287,9 @@ export interface SubmitSuccess {
   message: string;
   redirectUrl: string | null;
   /**
-   * Present when the stored submission awaits a card payment (plugin 1.11.0+).
-   * The store confirms it with the Payment Element; the plugin marks it paid
-   * when Stripe's webhook says so.
+   * Present when the stored submission takes a payment (plugin 1.11.0+): the
+   * store sends the visitor to `payment.url` (Stripe Checkout); the plugin
+   * marks it paid when Stripe's webhook says so.
    */
   payment?: SubmitPayment;
 }
@@ -300,17 +304,13 @@ export type PaymentStatus =
   | 'refunded'
   | 'partially_refunded';
 
-/** The PaymentIntent of a submission, as the submit response returns it. */
+/** A submission's payment, as the submit response returns it. */
 export interface SubmitPayment {
   provider: 'stripe';
-  /**
-   * Lets Stripe.js confirm this one PaymentIntent. Present in `client.submit`'s
-   * response; the store keeps it internal and removes it from `result`, state
-   * and callbacks.
-   */
-  clientSecret?: string;
-  /** The PaymentIntent id (not secret); the store uses it to check an attempt later. */
-  paymentIntent?: string;
+  /** The Stripe Checkout page to pay on; absent when nothing is left to pay. */
+  url?: string;
+  /** Its Checkout Session id, which the return page checks. */
+  session?: string;
   /** Minor units, computed by the server. */
   amount: number;
   currency: string;

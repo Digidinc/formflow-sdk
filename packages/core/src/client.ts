@@ -112,16 +112,15 @@ export interface FormFlowClient {
    */
   geocode?(slug: string, query: string, opts?: { signal?: AbortSignal }): Promise<GeocodeResult[]>;
   /**
-   * The real state of an earlier card payment attempt (`POST /forms/:slug/payment`,
-   * plugin 1.11.0+), read from Stripe by the plugin. `paymentKey` proves the
-   * attempt. With `cancel`, the plugin cancels the PaymentIntent only while it
-   * can still be canceled (so it can never charge); one that succeeded or is
-   * processing is reported and left alone. Rejects with `not_found` when the
-   * attempt does not match.
+   * The real state of a Stripe Checkout Session (`POST /forms/:slug/payment`,
+   * plugin 1.11.0+), read from Stripe by the plugin. With `cancel` (the cancel
+   * page), the plugin expires the session while it is open, so it can never
+   * be paid; a paid or processing one is reported and left alone. Rejects
+   * with `not_found` when no submission of this form holds the session.
    */
   checkPayment?(
     slug: string,
-    input: { paymentIntent: string; paymentKey: string; cancel?: boolean },
+    input: { session: string; cancel?: boolean },
     opts?: { signal?: AbortSignal }
   ): Promise<{ status: PaymentStatus; amount: number; currency: string }>;
 }

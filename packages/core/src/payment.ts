@@ -1,14 +1,10 @@
 /**
- * Card payments of a Stripe payment field (plugin 1.11.0+), with Stripe's
- * Payment Element, which the app supplies like Leaflet for the map: pass a
- * loader such as `() => import('@stripe/stripe-js')`, so only apps that take
- * payments depend on it and Stripe.js loads only when the element mounts.
- *
- * Card details go from the browser straight to Stripe; FormFlow never sees
- * them. The plugin computes the amount on the server and creates the
- * PaymentIntent when the form is submitted; the store then confirms it here
- * (3-D Secure opens in Stripe's own modal). The amount shown before submit is
- * a live preview of the same formula; the server's amount is the one charged.
+ * Payments of a Stripe payment field (plugin 1.11.0+), on Stripe Checkout:
+ * the plugin computes the amount on the server, stores the submission and
+ * answers with a Checkout Session URL; the store sends the visitor there and
+ * shows the result when Stripe sends them back. Card details never touch the
+ * form or the site. The amount shown before submit is a live preview of the
+ * same formula; the server's amount is the one charged.
  */
 
 import type { FormField, FormValues } from './types';
@@ -117,128 +113,30 @@ export function paymentAmount(field: FormField | undefined, values: FormValues):
 }
 
 /* ------------------------------------------------------------------ *
- * Payment Element
+ * Stripe Checkout return
  * ------------------------------------------------------------------ */
 
-/** Loads Stripe.js: `() => import('@stripe/stripe-js')` (must export `loadStripe`). */
-export type StripeLoader = () => Promise<unknown>;
-
-/** Result of confirming a payment. */
-export type PaymentConfirmResult = { status: 'succeeded' | 'processing' } | { error: string };
-
-/** What the store needs from a mounted payment element. */
-export interface PaymentController {
-  /** Check the card details (Stripe shows its own messages); an error text or null. */
-  prepare(): Promise<string | null>;
-  /** Confirm the submission's PaymentIntent, running 3-D Secure when the bank asks. */
-  confirm(clientSecret: string): Promise<PaymentConfirmResult>;
+/** A return from Stripe Checkout to the page with the form. */
+export interface CheckoutReturn {
+  /** The Checkout Session id (the success page); absent on the cancel page. */
+  session?: string;
+  /** The visitor left Checkout without paying. */
+  canceled: boolean;
 }
 
-export interface PaymentElementHandle extends PaymentController {
-  /** Keep the amount shown by Stripe (e.g. in wallets) in sync; `null` keeps the last one. */
-  setAmount(amount: number | null): void;
-  destroy(): void;
-}
-
-export interface MountPaymentElementOptions {
-  stripe: StripeLoader;
-  /** The form's `settings.payment.publishableKey`. */
-  publishableKey: string;
-  currency: string;
-  /**
-   * Minor units, positive: the preview amount (the server computes the real
-   * one). Stripe refuses to load below its minimum, so mount only once the
-   * form has an amount (`paymentAmount(...) !== null`); the adapters do.
-   */
-  amount: number;
-  /** Stripe's Elements `appearance` object (see Stripe's docs). */
-  appearance?: Record<string, unknown>;
-  /** Stripe's Elements `locale`, e.g. `'auto'` or `'fr'`. */
-  locale?: string;
-  /** Only used if a bank needs a full-page redirect. Default: the current page. */
-  returnUrl?: string;
-  /** The element's `change` event (e.g. to enable the submit button when `complete`). */
-  onChange?(event: { complete: boolean; empty: boolean }): void;
-}
-
-interface StripeModule {
-  loadStripe?: (key: string) => Promise<StripeLike | null>;
-  default?: { loadStripe?: (key: string) => Promise<StripeLike | null> };
-}
-// The subset of Stripe.js used here (typed loosely so tests can mock it).
-interface StripeLike {
-  elements(options: Record<string, unknown>): ElementsLike;
-  confirmPayment(options: Record<string, unknown>): Promise<{
-    error?: { message?: string };
-    paymentIntent?: { status: string };
-  }>;
-}
-interface ElementsLike {
-  create(
-    type: 'payment',
-    options?: Record<string, unknown>
-  ): {
-    mount(el: HTMLElement): void;
-    on(event: 'change' | 'loaderror', handler: (event: any) => void): void;
-    destroy(): void;
-  };
-  update(options: Record<string, unknown>): void;
-  submit(): Promise<{ error?: { message?: string } }>;
-}
-
-/** Mount Stripe's Payment Element (cards only) into `el`. Resolves once Stripe.js loaded. */
-export async function mountPaymentElement(
-  el: HTMLElement,
-  options: MountPaymentElementOptions
-): Promise<PaymentElementHandle> {
-  const mod = (await options.stripe()) as StripeModule;
-  const loadStripe = mod.loadStripe ?? mod.default?.loadStripe;
-  if (!loadStripe) throw new Error('[FormFlow] The stripe loader must resolve to @stripe/stripe-js.');
-  const stripe = await loadStripe(options.publishableKey);
-  if (!stripe) throw new Error('[FormFlow] Stripe.js could not be loaded.');
-
-  const elements = stripe.elements({
-    mode: 'payment',
-    amount: options.amount,
-    currency: options.currency,
-    // Must match the PaymentIntent the plugin creates (cards and card wallets).
-    paymentMethodTypes: ['card'],
-    ...(options.appearance ? { appearance: options.appearance } : {}),
-    ...(options.locale ? { locale: options.locale } : {}),
-  });
-  const element = elements.create('payment');
-  element.mount(el);
-  if (options.onChange) element.on('change', options.onChange);
-  element.on('loaderror', (event: { error?: { message?: string } }) =>
-    console.error('[FormFlow] The Stripe Payment Element could not load:', event.error?.message)
-  );
-
-  return {
-    setAmount: (amount) => {
-      if (amount) elements.update({ amount });
-    },
-    async prepare() {
-      const { error } = await elements.submit();
-      return error ? error.message || 'Check your card details.' : null;
-    },
-    async confirm(clientSecret) {
-      const { error, paymentIntent } = await stripe.confirmPayment({
-        elements,
-        clientSecret,
-        confirmParams: {
-          return_url:
-            options.returnUrl ?? (typeof window === 'undefined' ? '' : window.location.href),
-        },
-        redirect: 'if_required',
-      });
-      if (error) return { error: error.message || 'The payment failed.' };
-      if (paymentIntent?.status === 'succeeded' || paymentIntent?.status === 'processing') {
-        return { status: paymentIntent.status };
-      }
-      return { error: 'The payment was not completed.' };
-    },
-    destroy: () => element.destroy(),
-  };
+/**
+ * Read the return parameters the plugin puts on the form's success and
+ * cancel URLs (`formflow_form=<slug>`, then `formflow_session=cs_…` or
+ * `formflow_canceled=1`). Null when `search` is not a return for this form.
+ */
+export function readCheckoutReturn(slug: string, search: string): CheckoutReturn | null {
+  const params = new URLSearchParams(search);
+  if (params.get('formflow_form') !== slug) return null;
+  const session = params.get('formflow_session');
+  const canceled = params.get('formflow_canceled') === '1';
+  const valid = !!session && /^cs_[A-Za-z0-9_]{1,200}$/.test(session);
+  if (!valid && !canceled) return null;
+  return { ...(valid ? { session: session! } : {}), canceled };
 }
 
 /** A random idempotency key for one payment attempt. */

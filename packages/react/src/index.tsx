@@ -57,10 +57,6 @@ export {
   type FormFlowAddressMapProps,
   type AddressMapLabels,
 } from './FormFlowAddressMap';
-export {
-  FormFlowPaymentElement,
-  type FormFlowPaymentElementProps,
-} from './FormFlowPaymentElement';
 
 /* ---- re-export the core surface for one-import ergonomics ---- */
 export * from '@formflowjs/core';
