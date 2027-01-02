@@ -189,6 +189,24 @@ function defaultValueFor(field: FormField): unknown {
  * @param schema  - The public form schema (from `client.getForm`)
  * @param options - Client/baseUrl, initial values, validation timing, callbacks
  */
+/** A short fingerprint of a values snapshot (FNV-1a), so stored attempts never hold form values. */
+function fingerprint(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+/**
+ * The running submit of each payable form (by its storage key), shared by
+ * every store on the page, including other copies of this package.
+ */
+const paymentFlights: Map<string, Promise<unknown>> = ((
+  globalThis as { __formflowPaymentFlights?: Map<string, Promise<unknown>> }
+).__formflowPaymentFlights ??= new Map());
+
 export function createFormStore(
   schema: FormSchema,
   options: FormStoreOptions = {}
@@ -453,8 +471,9 @@ export function createFormStore(
 
   function reset(values?: FormValues): void {
     paymentKey = null;
-    // The unresolved attempt is kept: it may have charged, so the next checkout
-    // resolves it first (see runSubmit).
+    // The unresolved attempt is kept in storage: it may have charged, so the
+    // next checkout resolves it first (see runSubmit). A submit still running
+    // keeps its own copy of the key.
     pendingPayment = null;
     for (const key of Object.keys(captchaTokens)) {
       delete captchaTokens[key as CaptchaProvider];
@@ -621,17 +640,22 @@ export function createFormStore(
     intent: string;
   } | null = null;
   /**
-   * The attempt that may have charged, kept in `paymentStorage` as well: set
-   * before a confirmation starts, cleared once its outcome is known (paid,
-   * processing or canceled). Unlike `pendingPayment` it survives `reset()` and
-   * reloads, and any later checkout resolves it first.
+   * The attempt that may charge, kept in `paymentStorage`, which every store
+   * of this form on the page shares. It is written before the submit request
+   * (key only), gets the PaymentIntent id before the confirmation starts, and
+   * is cleared only once the outcome is final (paid, processing, canceled, or
+   * no payment). It survives `reset()` and reloads, and it is read afresh on
+   * every submit, so any store resolves it before starting a payment.
    */
   interface UnresolvedAttempt {
-    intent: string;
     key: string;
     field: string;
-    amount: number;
-    currency: string;
+    /** A fingerprint of the values it was submitted with (never the values). */
+    values?: string;
+    /** Absent while the server has not answered the submit yet. */
+    intent?: string;
+    amount?: number;
+    currency?: string;
   }
   const storage =
     options.paymentStorage !== undefined
@@ -644,19 +668,22 @@ export function createFormStore(
           }
         })();
   const storageKey = `formflow:payment:${schema.slug}`;
-  let unresolved: UnresolvedAttempt | null = (() => {
-    try {
-      const raw = storage?.getItem(storageKey);
-      const parsed = raw ? (JSON.parse(raw) as UnresolvedAttempt) : null;
-      return parsed && typeof parsed.intent === 'string' && typeof parsed.key === 'string'
-        ? parsed
-        : null;
-    } catch {
-      return null;
+  /** Used only when `paymentStorage` is unavailable. */
+  let memoryAttempt: UnresolvedAttempt | null = null;
+  const readUnresolved = (): UnresolvedAttempt | null => {
+    if (storage) {
+      try {
+        const raw = storage.getItem(storageKey);
+        const parsed = raw ? (JSON.parse(raw) as UnresolvedAttempt) : null;
+        return parsed && typeof parsed.key === 'string' && parsed.key ? parsed : null;
+      } catch {
+        // Unreadable: fall back to this store's copy.
+      }
     }
-  })();
+    return memoryAttempt;
+  };
   const keepUnresolved = (attempt: UnresolvedAttempt | null) => {
-    unresolved = attempt;
+    memoryAttempt = attempt;
     try {
       if (attempt) storage?.setItem(storageKey, JSON.stringify(attempt));
       else storage?.removeItem(storageKey);
@@ -691,11 +718,59 @@ export function createFormStore(
   /** Submit the form. A call while a submit is running returns that same submit. */
   function submit(): Promise<SubmitOutcome> {
     if (!inFlight) {
-      inFlight = runSubmit().finally(() => {
+      inFlight = (chargesPayment ? submitOncePerForm() : runSubmit()).finally(() => {
         inFlight = null;
       });
     }
     return inFlight;
+  }
+
+  const chargesPayment = schema.fields.some(isChargingPaymentField);
+  /**
+   * A payable form's submits across every store on the page run one at a
+   * time. A store whose submit overlaps another store's waits for it and, if
+   * that one succeeded, takes its result: it is the same visitor's payment,
+   * so a second one never starts. Otherwise it runs its own submit, which
+   * first resolves whatever attempt the other store left in shared storage.
+   */
+  async function submitOncePerForm(): Promise<SubmitOutcome> {
+    let other: Promise<SubmitOutcome> | undefined;
+    while ((other = paymentFlights.get(storageKey) as Promise<SubmitOutcome> | undefined)) {
+      setState({ status: 'submitting', isSubmitting: true, submitError: null, result: null });
+      const outcome = await other.catch((): SubmitOutcome => ({ ok: false }));
+      if (paymentFlights.get(storageKey) === other) paymentFlights.delete(storageKey);
+      if (outcome.ok && outcome.result) {
+        const paid = outcome.result.payment;
+        setState({
+          status: 'success',
+          isSubmitting: false,
+          result: outcome.result,
+          submitError: null,
+          uploadProgress: null,
+          resumeToken: null,
+          submitCount: state.submitCount + 1,
+          ...(paid
+            ? {
+                payment: {
+                  status: paid.status === 'processing' ? 'processing' : 'succeeded',
+                  error: null,
+                  amount: paid.amount,
+                  currency: paid.currency,
+                },
+              }
+            : {}),
+        });
+        options.onSubmitSuccess?.(outcome.result, state.values);
+        return outcome;
+      }
+    }
+    const mine = runSubmit();
+    paymentFlights.set(storageKey, mine);
+    try {
+      return await mine;
+    } finally {
+      if (paymentFlights.get(storageKey) === mine) paymentFlights.delete(storageKey);
+    }
   }
 
   async function runSubmit(): Promise<SubmitOutcome> {
@@ -727,6 +802,8 @@ export function createFormStore(
     });
 
     try {
+      const recorded = readUnresolved();
+      const unresolved = recorded?.intent ? { ...recorded, intent: recorded.intent } : null;
       if (pendingPayment || unresolved) {
         // Never start or repeat a payment while the earlier one might have
         // charged: ask the plugin for its real state first. Without the same
@@ -830,12 +907,34 @@ export function createFormStore(
 
       let response: SubmitSuccess;
       let submitted: FormValues;
+      // The proof of this attempt, held locally: a reset() while the request
+      // runs must not lose it.
+      let attemptKey: string | undefined;
+      const valuesPrint = fingerprint(current);
       if (pendingPayment) {
         // Already stored with these very values: only the payment is retried.
         response = pendingPayment.response;
         submitted = pendingPayment.submitted;
+        attemptKey = pendingPayment.key;
       } else {
-        if (field) paymentKey ??= { key: newPaymentKey(), values: current };
+        if (field) {
+          const sent = readUnresolved();
+          // A submit whose answer never arrived, same values: send the same key,
+          // so the server answers with that attempt instead of starting another.
+          if (
+            !paymentKey &&
+            sent &&
+            !sent.intent &&
+            sent.field === field.name &&
+            sent.values === valuesPrint
+          ) {
+            paymentKey = { key: sent.key, values: current };
+          }
+          paymentKey ??= { key: newPaymentKey(), values: current };
+          attemptKey = paymentKey.key;
+          // Durable before the request: from here on the server may start a payment.
+          keepUnresolved({ key: attemptKey, field: field.name, values: valuesPrint });
+        }
         response = await client.submit(
           schema.slug,
           {
@@ -843,7 +942,7 @@ export function createFormStore(
             values,
             honeypotValue: honeypotValueFor(),
             captchaTokens: { ...captchaTokens },
-            ...(field && paymentKey ? { paymentKey: paymentKey.key } : {}),
+            ...(attemptKey ? { paymentKey: attemptKey } : {}),
           },
           {
             onUploadProgress: (pct) => setState({ uploadProgress: pct }),
@@ -877,19 +976,27 @@ export function createFormStore(
           );
         }
         if (status !== 'paid' && status !== 'processing') {
+          if (!attemptKey || !info.paymentIntent) {
+            // Never confirm a payment this browser could not check later.
+            throw paymentFailure(
+              field.name,
+              'The payment could not be started safely. Please try again.'
+            );
+          }
           pendingPayment = {
             response,
             field: field.name,
             values: current,
             submitted,
-            key: paymentKey?.key ?? pendingPayment?.key ?? '',
-            intent: info.paymentIntent ?? '',
+            key: attemptKey,
+            intent: info.paymentIntent,
           };
           // Durable before confirming: from here on it may charge.
           keepUnresolved({
-            intent: pendingPayment.intent,
-            key: pendingPayment.key,
+            key: attemptKey,
             field: field.name,
+            values: valuesPrint,
+            intent: info.paymentIntent,
             amount: info.amount,
             currency: info.currency,
           });

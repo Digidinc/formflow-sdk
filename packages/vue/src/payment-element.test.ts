@@ -41,7 +41,7 @@ const client = () =>
       success: true,
       message: 'ok',
       redirectUrl: null,
-      payment: { provider: 'stripe', clientSecret: 'pi_8_secret', amount: 1000, currency: 'eur', status: 'pending' },
+      payment: { provider: 'stripe', clientSecret: 'pi_8_secret', paymentIntent: 'pi_8', amount: 1000, currency: 'eur', status: 'pending' },
     })),
     validateStep: vi.fn(),
     savePartial: vi.fn(),

@@ -37,7 +37,7 @@ const client = (submit = vi.fn(async () => ({
   success: true as const,
   message: 'ok',
   redirectUrl: null,
-  payment: { provider: 'stripe' as const, clientSecret: 'pi_9_secret', amount: 1000, currency: 'eur', status: 'pending' as const },
+  payment: { provider: 'stripe' as const, clientSecret: 'pi_9_secret', paymentIntent: 'pi_9', amount: 1000, currency: 'eur', status: 'pending' as const },
 }))) => ({ getForm: vi.fn(), submit, validateStep: vi.fn(), savePartial: vi.fn(), loadPartial: vi.fn() }) as unknown as FormFlowClient;
 
 describe('<FormFlowPaymentElement>', () => {

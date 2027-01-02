@@ -286,7 +286,7 @@ describe('store.submit with a card payment', () => {
         success: true,
         message: 'ok',
         redirectUrl: null,
-        payment: { provider: 'stripe', clientSecret: `pi_${n}_secret`, amount, currency: 'usd', status: 'pending' },
+        payment: { provider: 'stripe', clientSecret: `pi_${n}_secret`, paymentIntent: `pi_${n}`, amount, currency: 'usd', status: 'pending' },
       } as SubmitSuccess;
     });
     const store = createFormStore(paymentForm, { client, onSubmitSuccess });
@@ -685,5 +685,140 @@ describe('store.submit with a card payment', () => {
     const payload = submitCalls(client)[0][1];
     expect(payload.paymentKey).toBeUndefined();
     expect(payload.values.pay).toBe('pi_123');
+  });
+});
+
+describe('stores of the same form share one attempt', () => {
+  /** A fake plugin: each new key is a new PaymentIntent; a known key returns its intent. */
+  const fakePlugin = (check: FormFlowClient['checkPayment'], gate?: Promise<void>) => {
+    const byKey = new Map<string, number>();
+    let n = 0;
+    return mockClient(async (_slug, payload) => {
+      await gate;
+      const key = String(payload.paymentKey);
+      if (!byKey.has(key)) byKey.set(key, ++n);
+      const id = byKey.get(key)!;
+      const amount = Math.round(Number(payload.values.total) * 100);
+      return {
+        success: true,
+        message: 'ok',
+        redirectUrl: null,
+        payment: { provider: 'stripe', clientSecret: `pi_${id}_secret_x`, paymentIntent: `pi_${id}`, amount, currency: 'usd', status: 'pending' },
+      } as SubmitSuccess;
+    }, check);
+  };
+  const mounted = async (client: FormFlowClient, stripe: ReturnType<typeof mockStripe>) => {
+    const store = createFormStore(paymentForm, { client });
+    store.attachPayment(
+      'pay',
+      await mountPaymentElement(document.createElement('div'), {
+        stripe: stripe.loader,
+        publishableKey: 'pk',
+        currency: 'usd',
+        amount: 2500,
+      })
+    );
+    store.setFieldValue('qty', 4); // 50.00
+    return store;
+  };
+  const paid = async () => ({ status: 'paid', amount: 5000, currency: 'usd' });
+
+  it('a store created before another one charged still resolves that attempt first', async () => {
+    const stripe = mockStripe({ confirm: [{ error: { message: 'Network error.' } }] });
+    const client = fakePlugin(paid);
+    const first = await mounted(client, stripe);
+    const second = await mounted(client, stripe); // already mounted before the first one charged
+    expect((await first.submit()).ok).toBe(false); // charged, answer lost
+    const outcome = await second.submit();
+    expect(outcome.ok).toBe(true);
+    expect(outcome.result?.payment).toMatchObject({ paymentIntent: 'pi_1', status: 'paid', amount: 5000 });
+    expect(client.checkPayment).toHaveBeenCalledWith('donate', expect.objectContaining({ paymentIntent: 'pi_1' }));
+    expect(client.submit).toHaveBeenCalledTimes(1);
+    expect(stripe.stripe.confirmPayment).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem('formflow:payment:donate')).toBeNull();
+  });
+
+  it('two stores submitting at once start one payment, and both show it', async () => {
+    const stripe = mockStripe();
+    const client = fakePlugin(paid);
+    const a = await mounted(client, stripe);
+    const b = await mounted(client, stripe);
+    const [ra, rb] = await Promise.all([a.submit(), b.submit()]);
+    expect(ra.ok && rb.ok).toBe(true);
+    expect(client.submit).toHaveBeenCalledTimes(1);
+    expect(stripe.stripe.confirmPayment).toHaveBeenCalledTimes(1);
+    expect(rb.result).toEqual(ra.result);
+    expect(b.getState()).toMatchObject({ status: 'success', payment: { status: 'succeeded', amount: 5000 } });
+  });
+
+  it('a second store after a failed first one resolves what it left, then starts once', async () => {
+    const stripe = mockStripe({ confirm: [{ error: { message: 'Your card was declined.' } }] });
+    const client = fakePlugin(async (_slug, input) => ({
+      status: input.cancel ? 'canceled' : 'failed',
+      amount: 5000,
+      currency: 'usd',
+    }));
+    const a = await mounted(client, stripe);
+    const b = await mounted(client, stripe);
+    const [ra, rb] = await Promise.all([a.submit(), b.submit()]);
+    expect(ra.ok).toBe(false);
+    expect(rb.ok).toBe(true);
+    // b cancelled a's declined intent before starting its own: never two live.
+    expect(client.checkPayment).toHaveBeenCalledWith('donate', expect.objectContaining({ paymentIntent: 'pi_1', cancel: true }));
+    expect(client.submit).toHaveBeenCalledTimes(2);
+    expect(stripe.stripe.confirmPayment).toHaveBeenCalledTimes(2);
+  });
+
+  it('writes the key before the request, and reset() during it keeps the proof', async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const stripe = mockStripe({ confirm: [{ error: { message: 'Network error.' } }] });
+    const client = fakePlugin(paid, gate);
+    const store = await mounted(client, stripe);
+    const running = store.submit();
+    await vi.waitFor(() => expect(client.submit).toHaveBeenCalledTimes(1));
+    const sentKey = submitCalls(client)[0][1].paymentKey as string;
+    const before = JSON.parse(sessionStorage.getItem('formflow:payment:donate') ?? 'null');
+    expect(before).toMatchObject({ key: sentKey, field: 'pay' });
+    expect(before.intent).toBeUndefined();
+    expect(JSON.stringify(before)).not.toContain('50'); // a fingerprint, not the values
+    store.reset(); // while the request runs
+    open();
+    expect((await running).ok).toBe(false); // charged, answer lost
+    expect(JSON.parse(sessionStorage.getItem('formflow:payment:donate')!)).toMatchObject({ key: sentKey, intent: 'pi_1' });
+    store.setFieldValue('qty', 4);
+    expect((await store.submit()).ok).toBe(true);
+    expect(client.checkPayment).toHaveBeenLastCalledWith('donate', expect.objectContaining({ paymentIntent: 'pi_1', paymentKey: sentKey }));
+    expect(stripe.stripe.confirmPayment).toHaveBeenCalledTimes(1);
+  });
+
+  it('a submit whose answer never came is sent again with the same key (same values only)', async () => {
+    let calls = 0;
+    const client = mockClient(async () => {
+      calls += 1;
+      throw new FormFlowError('Network error', { code: 'network', status: 0 });
+    });
+    const store = await mounted(client, mockStripe());
+    await store.submit();
+    await store.submit();
+    store.setFieldValue('qty', 5);
+    await store.submit();
+    const keys = submitCalls(client).map((c) => c[1].paymentKey);
+    expect(calls).toBe(3);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it('never confirms a payment it could not check later (no PaymentIntent id)', async () => {
+    const stripe = mockStripe();
+    const client = mockClient(async () => success());
+    (client.submit as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ...success(),
+      payment: { provider: 'stripe', clientSecret: 'pi_9_secret_x', amount: 5000, currency: 'usd', status: 'pending' },
+    });
+    const store = await mounted(client, stripe);
+    const outcome = await store.submit();
+    expect(outcome.ok).toBe(false);
+    expect(stripe.stripe.confirmPayment).not.toHaveBeenCalled();
   });
 });
