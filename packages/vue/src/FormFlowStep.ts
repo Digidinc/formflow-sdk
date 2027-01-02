@@ -22,6 +22,8 @@ export interface FormFlowStepSlot {
   index: number;
   total: number;
   fields: FormField[];
+  /** `fields` plus the step's visible layout blocks (see `<FormFlowLayoutBlock>`). */
+  fieldsWithLayout: FormField[];
   isFirst: boolean;
   isLast: boolean;
   nextProps: PropBag;
@@ -77,6 +79,7 @@ export const FormFlowStep = defineComponent({
         index,
         total,
         fields: store.getStepFields(),
+        fieldsWithLayout: store.getStepFields(undefined, { includeLayout: true }),
         isFirst,
         isLast,
         nextProps: getNextProps(),

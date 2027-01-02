@@ -49,6 +49,13 @@ export interface UseFormFlowReturn {
   fields: FormField[];
   /** The current step's visible fields (== `fields` for single-layout forms). */
   stepFields: FormField[];
+  /**
+   * `fields` plus the visible layout blocks (heading, paragraph, divider) in
+   * their place. Render blocks with `<FormFlowLayoutBlock>` or `getLayoutContent`.
+   */
+  fieldsWithLayout: FormField[];
+  /** `stepFields` plus the step's visible layout blocks, in step order. */
+  stepFieldsWithLayout: FormField[];
   currentStep: number;
   stepCount: number;
   isFirstStep: boolean;
@@ -93,6 +100,19 @@ export function useFormFlow(): UseFormFlowReturn {
     [store, state.visibleFieldNames, state.currentStep]
   );
 
+  // Layout blocks follow their own conditional rule, which can change without
+  // `visibleFieldNames` changing, so these depend on `values`.
+  const fieldsWithLayout = useMemo(
+    () => store.getVisibleFields({ includeLayout: true }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [store, state.values, state.currentStep]
+  );
+  const stepFieldsWithLayout = useMemo(
+    () => store.getStepFields(undefined, { includeLayout: true }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [store, state.values, state.currentStep]
+  );
+
   // Stable mutators bound to the store.
   const setFieldValue = useCallback(
     (name: string, value: unknown) => store.setFieldValue(name, value),
@@ -134,6 +154,8 @@ export function useFormFlow(): UseFormFlowReturn {
     result: state.result,
     fields,
     stepFields,
+    fieldsWithLayout,
+    stepFieldsWithLayout,
     currentStep: state.currentStep,
     stepCount: state.stepCount,
     isFirstStep: state.currentStep <= 0,

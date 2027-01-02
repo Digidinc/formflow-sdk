@@ -1,7 +1,9 @@
 import {
   FormFlowField,
   FormFlowHoneypot,
+  FormFlowLayoutBlock,
   FormFlowProvider,
+  isLayoutField,
   isChoiceField,
   useFormFlow,
   type FormSchema,
@@ -29,7 +31,7 @@ export function FormView({ schema, baseUrl }: { schema: FormSchema; baseUrl: str
 }
 
 function FormBody() {
-  const { schema, fields, getFormProps, isSubmitting, status, result } = useFormFlow();
+  const { schema, fieldsWithLayout, getFormProps, isSubmitting, status, result } = useFormFlow();
 
   if (status === 'success') {
     return (
@@ -41,40 +43,40 @@ function FormBody() {
 
   return (
     <form {...getFormProps()} className="ff-form">
-      {fields.map((f) => (
-        <FormFlowField
-          key={f.name}
-          name={f.name}
-          render={(field) => {
-            // Layout/display-only fields (e.g. `heading`) have no input.
-            if (field.field.type === 'heading') {
-              return <h2 className="ff-form__heading">{field.field.label}</h2>;
-            }
-
-            return (
-              <div className="ff-field" data-invalid={field.invalid || undefined}>
-                <label {...field.getLabelProps()} className="ff-field__label">
-                  {field.field.label}
-                  {field.field.required && <span className="ff-field__req"> *</span>}
-                </label>
-
-                {renderControl(field)}
-
-                {field.field.description && (
-                  <p {...field.getDescriptionProps()} className="ff-field__hint">
-                    {field.field.description}
-                  </p>
-                )}
-                {field.invalid && (
-                  <p {...field.getErrorProps()} className="ff-field__error">
-                    {field.error}
-                  </p>
-                )}
-              </div>
-            );
-          }}
-        />
-      ))}
+      {fieldsWithLayout.map((f) =>
+        // Layout blocks (heading / paragraph / divider) have no input.
+        isLayoutField(f.type) ? (
+          <FormFlowLayoutBlock key={f.name} field={f} className={`ff-form__${f.type}`} />
+          ) : (
+          <FormFlowField
+            key={f.name}
+            name={f.name}
+            render={(field) => {
+              return (
+                <div className="ff-field" data-invalid={field.invalid || undefined}>
+                  <label {...field.getLabelProps()} className="ff-field__label">
+                    {field.field.label}
+                    {field.field.required && <span className="ff-field__req"> *</span>}
+                  </label>
+  
+                  {renderControl(field)}
+  
+                  {field.field.description && (
+                    <p {...field.getDescriptionProps()} className="ff-field__hint">
+                      {field.field.description}
+                    </p>
+                  )}
+                  {field.invalid && (
+                    <p {...field.getErrorProps()} className="ff-field__error">
+                      {field.error}
+                    </p>
+                  )}
+                </div>
+              );
+            }}
+          />
+        )
+      )}
 
       {/* Renders the schema-declared spam honeypot (hidden), if configured. */}
       <FormFlowHoneypot />

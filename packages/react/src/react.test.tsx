@@ -10,9 +10,10 @@ import {
   FormFlowProvider,
   FormFlowField,
   FormFlowHoneypot,
+  FormFlowLayoutBlock,
   useFormFlow,
 } from './index';
-import { demoForm } from './__fixtures__/forms';
+import { demoForm, field, freeFieldsForm } from './__fixtures__/forms';
 
 /** A minimal headless form built from the demo schema for assertions. */
 function DemoForm(): ReactNode {
@@ -169,5 +170,77 @@ describe('@formflowjs/react', () => {
     }
     expect(() => render(<Bare />)).toThrow(/FormFlowProvider/);
     spy.mockRestore();
+  });
+});
+
+describe('@formflowjs/react layout blocks', () => {
+  const schema = {
+    ...freeFieldsForm,
+    fields: [
+      ...freeFieldsForm.fields,
+      field({
+        type: 'paragraph',
+        name: 'note',
+        label: 'Paragraph',
+        order: 50,
+        attributes: { content: '<img src=x onerror="alert(1)"> plain' },
+      }),
+      field({
+        type: 'heading',
+        name: 'extra',
+        label: 'Extra',
+        order: 51,
+        attributes: { level: 'h4' },
+        conditional: { field: 'full_name', operator: 'equals', value: 'Ada' },
+      }),
+    ],
+  };
+
+  function LayoutForm(): ReactNode {
+    const { fieldsWithLayout, fields, setFieldValue } = useFormFlow();
+    return (
+      <div>
+        <span data-testid="inputs">{fields.map((f) => f.name).join(',')}</span>
+        {fieldsWithLayout.map((f) =>
+          f.type === 'heading' || f.type === 'paragraph' ? (
+            <FormFlowLayoutBlock key={f.name} field={f} className="block" />
+          ) : (
+            <span key={f.name} data-field={f.name} />
+          )
+        )}
+        <button onClick={() => setFieldValue('full_name', 'Ada')}>ada</button>
+      </div>
+    );
+  }
+
+  it('renders headings and paragraphs as text, in order, following visibility', () => {
+    const store = createFormStore(schema, { client: mockClient() });
+    const { container } = render(
+      <FormFlowProvider store={store}>
+        <LayoutForm />
+      </FormFlowProvider>
+    );
+    const heading = screen.getByRole('heading', { name: 'Your details' });
+    expect(heading.tagName).toBe('H2');
+    expect(heading).toHaveClass('block');
+    const paragraph = container.querySelector('p.block');
+    expect(paragraph?.textContent).toBe('<img src=x onerror="alert(1)"> plain');
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Extra' })).toBeNull();
+    expect(screen.getByTestId('inputs').textContent).not.toMatch(/section_heading|note/);
+
+    fireEvent.click(screen.getByText('ada'));
+    expect(screen.getByRole('heading', { name: 'Extra' }).tagName).toBe('H4');
+    // Document order: first heading, inputs, then the paragraph and the new heading.
+    const order = Array.from(container.querySelectorAll('h2, h4, p, [data-field]')).map(
+      (el) => el.getAttribute('data-field') ?? el.tagName
+    );
+    expect(order[0]).toBe('H2');
+    expect(order.slice(-2)).toEqual(['P', 'H4']);
+  });
+
+  it('renders nothing for an input field', () => {
+    const { container } = render(<FormFlowLayoutBlock field={freeFieldsForm.fields[1]} />);
+    expect(container.innerHTML).toBe('');
   });
 });

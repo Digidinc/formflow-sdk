@@ -67,7 +67,10 @@ export {
   BUSINESS_FIELD_TYPES,
   CONDITIONAL_OPERATORS,
   VALUELESS_OPERATORS,
+  HEADING_LEVELS,
   isLayoutField,
+  getLayoutContent,
+  type LayoutContent,
   isChoiceField,
   isMultiValueField,
   isProFieldType,
@@ -140,6 +143,7 @@ export {
   type FormFlowStore,
   type FormFlowState,
   type FormStoreOptions,
+  type FieldListOptions,
   type ValidateOn,
   type RevalidateOn,
 } from './store';

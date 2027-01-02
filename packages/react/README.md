@@ -16,9 +16,10 @@ npm i @formflowjs/react @formflowjs/core
 | Export | Purpose |
 | --- | --- |
 | `<FormFlowProvider form={schema} baseUrl="…">` | Creates and owns a reactive store (or accepts an external `store`). |
-| `useFormFlow()` | `{ schema, state, values, errors, isSubmitting, status, result, fields, stepFields, currentStep, stepCount, isFirstStep, isLastStep, setFieldValue, submit, reset, nextStep, prevStep, goToStep, savePartial, loadPartial, setCaptchaToken, getFormProps() }` |
+| `useFormFlow()` | `{ schema, state, values, errors, isSubmitting, status, result, fields, stepFields, fieldsWithLayout, stepFieldsWithLayout, currentStep, stepCount, isFirstStep, isLastStep, setFieldValue, submit, reset, nextStep, prevStep, goToStep, savePartial, loadPartial, setCaptchaToken, getFormProps() }` |
 | `<FormFlowField name="…" render={…}>` | Per-field binding; render prop **or** children-as-function. Exposes `value/errors/error/invalid/touched/dirty/visible`, `setValue/setTouched`, and prop getters. |
-| `<FormFlowStep render={…}>` | Multi-step controller: `{ index, total, fields, isFirst, isLast, getNextProps(), getPrevProps(), getSubmitProps() }`. |
+| `<FormFlowStep render={…}>` | Multi-step controller: `{ index, total, fields, fieldsWithLayout, isFirst, isLast, getNextProps(), getPrevProps(), getSubmitProps() }`. |
+| `<FormFlowLayoutBlock field={f} />` | Renders a heading, paragraph or divider from `fieldsWithLayout` as `<h1>`–`<h4>`, `<p>` or `<hr>`. Content is plain text (never HTML); input fields render nothing. |
 | `<FormFlowHoneypot />` | Renders the schema's honeypot input (visually hidden, `aria-hidden`, `tabindex=-1`, autocomplete off). |
 
 ### `FormFlowField` prop getters

@@ -55,6 +55,13 @@ export interface UseFormFlowReturn {
   fields: ComputedRef<ReturnType<FormFlowStore['getVisibleFields']>>;
   /** The current step's visible fields. */
   stepFields: ComputedRef<ReturnType<FormFlowStore['getStepFields']>>;
+  /**
+   * `fields` plus the visible layout blocks (heading, paragraph, divider) in
+   * their place. Render blocks with `<FormFlowLayoutBlock>` or `getLayoutContent`.
+   */
+  fieldsWithLayout: ComputedRef<ReturnType<FormFlowStore['getVisibleFields']>>;
+  /** `stepFields` plus the step's visible layout blocks, in step order. */
+  stepFieldsWithLayout: ComputedRef<ReturnType<FormFlowStore['getStepFields']>>;
   currentStep: ComputedRef<number>;
   stepCount: ComputedRef<number>;
   isFirstStep: ComputedRef<boolean>;
@@ -119,6 +126,14 @@ export function buildFormFlowReturn(ctx: FormFlowContext): UseFormFlowReturn {
     void state.value;
     return store.getStepFields();
   });
+  const fieldsWithLayout = computed(() => {
+    void state.value;
+    return store.getVisibleFields({ includeLayout: true });
+  });
+  const stepFieldsWithLayout = computed(() => {
+    void state.value;
+    return store.getStepFields(undefined, { includeLayout: true });
+  });
 
   const formProps = computed<PropBag>(() => ({
     // `@submit.prevent` is recommended in templates, but we also guard here so
@@ -141,6 +156,8 @@ export function buildFormFlowReturn(ctx: FormFlowContext): UseFormFlowReturn {
     result,
     fields,
     stepFields,
+    fieldsWithLayout,
+    stepFieldsWithLayout,
     currentStep,
     stepCount,
     isFirstStep,
