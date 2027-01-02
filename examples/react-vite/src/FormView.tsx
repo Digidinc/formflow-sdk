@@ -1,10 +1,12 @@
 import {
+  FormFlowAddressMap,
   FormFlowField,
   FormFlowHoneypot,
   FormFlowLayoutBlock,
   FormFlowProvider,
   isLayoutField,
   isChoiceField,
+  hasAddressMap,
   useFormFlow,
   type FormSchema,
 } from '@formflowjs/react';
@@ -88,9 +90,22 @@ function FormBody() {
   );
 }
 
+/** Leaflet loads on the first click on "Show map" (its own chunk). */
+const loadLeaflet = () => import('leaflet');
+
 /** Pick the right control per field type. Headless: classes are ours. */
 function renderControl(field: Parameters<NonNullable<React.ComponentProps<typeof FormFlowField>['render']>>[0]) {
   const { type } = field.field;
+
+  // Address: a text box, plus the map when the field has it (Leaflet loads on click).
+  if (type === 'address') {
+    return (
+      <>
+        <textarea {...field.getTextareaProps()} className="ff-input ff-input--area" rows={2} />
+        {hasAddressMap(field.field) && <FormFlowAddressMap name={field.field.name} className="ff-map" leaflet={loadLeaflet} />}
+      </>
+    );
+  }
 
   if (type === 'textarea') {
     return <textarea {...field.getTextareaProps()} className="ff-input ff-input--area" rows={4} />;

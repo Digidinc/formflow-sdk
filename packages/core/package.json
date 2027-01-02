@@ -53,5 +53,8 @@
     "test:watch": "vitest",
     "lint:pkg": "publint",
     "clean": "rimraf dist .turbo"
+  },
+  "devDependencies": {
+    "@types/leaflet": "^1.9"
   }
 }

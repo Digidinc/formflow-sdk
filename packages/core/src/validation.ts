@@ -26,6 +26,7 @@ import {
 import { isLayoutField } from './constants';
 import { isFile, validateFile, type FileLike } from './file-rules';
 import { ratingValueError, validationRuleList } from './rating';
+import { addressLocationError } from './address';
 
 /**
  * Re-export the shared "empty" predicate under the name the server validation
@@ -377,9 +378,15 @@ export function validateFieldType(
           return 'Address must be a non-empty value';
         }
       } else if (value && typeof value === 'object') {
-        const hasField = Object.values(value as Record<string, unknown>).some(
-          (v) => typeof v === 'string' && v.trim() !== ''
-        );
+        const address = value as Record<string, unknown>;
+        const locationError = addressLocationError(address);
+        if (locationError) {
+          return locationError;
+        }
+        // A map pin alone counts as an answer.
+        const hasField =
+          typeof address.lat === 'number' ||
+          Object.values(address).some((v) => typeof v === 'string' && v.trim() !== '');
         if (!hasField) {
           return 'Address must be a non-empty value';
         }

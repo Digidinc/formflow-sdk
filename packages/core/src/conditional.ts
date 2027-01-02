@@ -1,5 +1,6 @@
 /** Conditional-visibility logic shared with the FormFlow Strapi plugin. */
 
+import { hasAddressPin } from './address';
 import type { ConditionalRule } from './types';
 import { isLayoutField } from './constants';
 import { conditionalComparable } from './rating';
@@ -14,6 +15,17 @@ export function isEmptyValue(value: unknown): boolean {
   if (typeof value === 'string' && value.trim() === '') return true;
   if (Array.isArray(value) && value.length === 0) return true;
   return false;
+}
+
+/** Text of a pinned address for conditions: its `address` (else its string parts); anything else is unchanged. Server parity. */
+function addressConditionText(value: unknown): unknown {
+  // Unpinned values keep the legacy comparison exactly (released plugins rely on it).
+  if (!hasAddressPin(value)) return value;
+  const { address, lat: _lat, lng: _lng, ...parts } = value;
+  if (typeof address === 'string') return address;
+  return Object.values(parts)
+    .filter((part) => typeof part === 'string')
+    .join(', ');
 }
 
 /**
@@ -31,7 +43,10 @@ export function evaluateConditional(
   data: Record<string, unknown>,
   sourceType?: string
 ): boolean {
-  const target = data[conditional.field];
+  const raw = data[conditional.field];
+  // A map pin turns an address into { address, lat, lng }: text operators keep
+  // comparing the address text (emptiness still sees the pin as an answer).
+  const target = sourceType === 'address' ? addressConditionText(raw) : raw;
 
   switch (conditional.operator) {
     case 'equals':
@@ -58,10 +73,10 @@ export function evaluateConditional(
     }
 
     case 'is_empty':
-      return isEmptyValue(target);
+      return isEmptyValue(raw);
 
     case 'is_not_empty':
-      return !isEmptyValue(target);
+      return !isEmptyValue(raw);
 
     default:
       return false;

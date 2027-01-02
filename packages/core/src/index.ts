@@ -35,6 +35,9 @@ export type {
   PublicSpamConfig,
   FormSettings,
   FormSchema,
+  PublicMapConfig,
+  AddressLocation,
+  GeocodeResult,
   // values / errors / results
   FormValues,
   FormErrors,
@@ -55,6 +58,7 @@ export type {
 export {
   DEFAULT_API_PREFIX,
   STEP_INDICATOR_FIELD,
+  ADDRESS_PINS_FIELD,
   RESUME_TOKEN_FIELD,
   DEFAULT_HONEYPOT_FIELD,
   CAPTCHA_TOKEN_FIELD,
@@ -87,6 +91,25 @@ export {
   isFieldVisible,
   partitionFieldsByVisibility,
 } from './conditional';
+
+/* ---- address map ---- */
+export {
+  hasAddressMap,
+  hasAddressPin,
+  getAddressLocation,
+  getAddressText,
+  setAddressText,
+  setAddressLocation,
+} from './address';
+export {
+  mountAddressMap,
+  findAddressOnMap,
+  setAddressPin,
+  type MountAddressMapOptions,
+  type LeafletLoader,
+  type AddressMapHandle,
+  type FindAddressResult,
+} from './address-map';
 
 /* ---- rating / NPS scale ---- */
 export { parseRatingNumber, ratingScale, RATING_SCALE_LIMITS, DEFAULT_RATING_SCALE } from './rating';

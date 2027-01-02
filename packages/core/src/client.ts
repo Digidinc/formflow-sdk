@@ -15,6 +15,7 @@
 import type {
   FormSchema,
   FormValues,
+  GeocodeResult,
   PartialResumeResult,
   PartialSaveResult,
   StepValidationSuccess,
@@ -102,6 +103,13 @@ export interface FormFlowClient {
    * `reason: 'expired'` for one that outlived the plugin's `saveResumeExpiryDays`.
    */
   loadPartial(slug: string, resumeToken: string, opts?: { signal?: AbortSignal }): Promise<PartialResumeResult>;
+  /**
+   * Look up an address for the form's address map (`POST /forms/:slug/geocode`;
+   * the address travels in the body, never the URL).
+   * Rejects with `code: 'rate_limited'` while the server's 1 request/second
+   * budget is used, and `not_found` when geocoding is off.
+   */
+  geocode?(slug: string, query: string, opts?: { signal?: AbortSignal }): Promise<GeocodeResult[]>;
 }
 
 /* ------------------------------------------------------------------ *
@@ -276,6 +284,15 @@ export function createFormFlowClient(opts: FormFlowClientOptions): FormFlowClien
     async loadPartial(slug, resumeToken, loadOpts = {}) {
       const url = `${formUrl(slug)}/partial/${encodeURIComponent(resumeToken)}`;
       return jsonRequest<PartialResumeResult>(url, { method: 'GET', signal: loadOpts.signal });
+    },
+
+    async geocode(slug, query, geoOpts = {}) {
+      return jsonRequest<GeocodeResult[]>(`${formUrl(slug)}/geocode`, {
+        method: 'POST',
+        body: JSON.stringify({ query }),
+        signal: geoOpts.signal,
+        headers: { 'Content-Type': 'application/json' },
+      });
     },
   };
 }

@@ -18,6 +18,7 @@ import type {
   FormStep,
   FormValues,
   FormErrors,
+  GeocodeResult,
   PartialResumeResult,
   PartialSaveResult,
   SubmitSuccess,
@@ -127,6 +128,8 @@ export interface FormFlowStore {
   submit(): Promise<{ ok: boolean; result?: SubmitSuccess; error?: FormFlowError }>;
   savePartial(): Promise<PartialSaveResult>;
   loadPartial(resumeToken: string): Promise<PartialResumeResult>;
+  /** Look up an address for this form's address map (see `client.geocode`). */
+  geocode(query: string): Promise<GeocodeResult[]>;
 }
 
 /* ------------------------------------------------------------------ *
@@ -652,6 +655,13 @@ export function createFormStore(
     return result;
   }
 
+  async function geocode(query: string): Promise<GeocodeResult[]> {
+    if (!client.geocode) {
+      throw new FormFlowError('This client cannot geocode', { code: 'not_found', status: 404 });
+    }
+    return client.geocode(schema.slug, query);
+  }
+
   /* ---------------- public store ---------------- */
 
   return {
@@ -681,5 +691,6 @@ export function createFormStore(
     submit,
     savePartial,
     loadPartial,
+    geocode,
   };
 }
