@@ -71,12 +71,15 @@ export function sendsMultipart(schema: FormSchema): boolean {
 /**
  * How a pinned address goes out in a multipart body. `'marked'`: JSON listed
  * in ADDRESS_PINS_FIELD, which the plugin decodes back into the object (a map
- * field, on a form without a real field named like the key). `'text'`: JSON
+ * field, on a form where no real field or honeypot uses the key). `'text'`: JSON
  * the plugin keeps as text. `null`: not a pinned address.
  */
 function pinnedAddressForm(schema: FormSchema, field: FormField, value: unknown): 'marked' | 'text' | null {
   if (field.type !== 'address' || !hasAddressPin(value)) return null;
-  const keyIsFree = !schema.fields.some((f) => f.name === ADDRESS_PINS_FIELD);
+  // The key is free unless a real field or the configured honeypot uses it (older forms).
+  const keyIsFree =
+    !schema.fields.some((f) => f.name === ADDRESS_PINS_FIELD) &&
+    schema.settings.spam?.honeypotFieldName !== ADDRESS_PINS_FIELD;
   return hasAddressMap(field) && keyIsFree ? 'marked' : 'text';
 }
 

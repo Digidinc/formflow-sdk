@@ -199,6 +199,28 @@ describe('the pins control key never collides with a real field', () => {
     expect(buildStepValidationBody(form, values, 0).where).toBe(JSON.stringify(pinned));
   });
 
+  it('is not emitted when an older form uses it as the honeypot name', () => {
+    const form: FormSchema = {
+      ...mapForm,
+      settings: { ...mapForm.settings, spam: { honeypot: true, honeypotFieldName: '__formflow.pins' } },
+    };
+    const data = buildSubmitData(form, { where: pinned });
+    expect(data.isMultipart).toBe(true);
+    if (data.isMultipart) {
+      // Only the (empty) honeypot goes under the key, so the plugin's spam check never trips.
+      expect(data.formData.getAll('__formflow.pins')).toEqual(['']);
+      expect(data.formData.get('where')).toBe(JSON.stringify(pinned));
+    }
+    expect(valuesAsSent(form, { where: pinned }).where).toBe(JSON.stringify(pinned));
+    // Same when the honeypot is off but the name is still configured (the plugin checks the name).
+    const off: FormSchema = {
+      ...mapForm,
+      settings: { ...mapForm.settings, spam: { honeypot: false, honeypotFieldName: '__formflow.pins' } },
+    };
+    const offData = buildSubmitData(off, { where: pinned });
+    if (offData.isMultipart) expect(offData.formData.has('__formflow.pins')).toBe(false);
+  });
+
   it('is not emitted for a pin on an address field whose map is off', () => {
     const form: FormSchema = {
       ...mapForm,
