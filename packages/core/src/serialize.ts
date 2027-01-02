@@ -11,7 +11,7 @@
  *     appended alongside the values.
  */
 
-import type { CaptchaProvider, CaptchaTokens, FormSchema, FormValues } from './types';
+import type { CaptchaProvider, CaptchaTokens, FormField, FormSchema, FormValues } from './types';
 import {
   CAPTCHA_TOKEN_FIELD,
   DEFAULT_HONEYPOT_FIELD,
@@ -19,7 +19,7 @@ import {
   STEP_INDICATOR_FIELD,
   ADDRESS_PINS_FIELD,
 } from './constants';
-import { hasAddressPin } from './address';
+import { hasAddressMap, hasAddressPin } from './address';
 import { partitionFieldsByVisibility } from './conditional';
 import { isLayoutField } from './constants';
 import { isFile } from './file-rules';
@@ -69,6 +69,18 @@ export function sendsMultipart(schema: FormSchema): boolean {
 }
 
 /**
+ * How a pinned address goes out in a multipart body. `'marked'`: JSON listed
+ * in ADDRESS_PINS_FIELD, which the plugin decodes back into the object (a map
+ * field, on a form without a real field named like the key). `'text'`: JSON
+ * the plugin keeps as text. `null`: not a pinned address.
+ */
+function pinnedAddressForm(schema: FormSchema, field: FormField, value: unknown): 'marked' | 'text' | null {
+  if (field.type !== 'address' || !hasAddressPin(value)) return null;
+  const keyIsFree = !schema.fields.some((f) => f.name === ADDRESS_PINS_FIELD);
+  return hasAddressMap(field) && keyIsFree ? 'marked' : 'text';
+}
+
+/**
  * The values as the plugin will read them. Multipart sends every scalar as
  * text, so conditional rules and validation must see that text too: `12` typed
  * into a number field arrives as `'12'`, and `contains` treats the two
@@ -82,8 +94,13 @@ export function valuesAsSent(schema: FormSchema, values: FormValues): FormValues
     if (field.type === 'file' || isLayoutField(field.type) || fieldFormula(field)) continue;
     const value = values[field.name];
     if (value === undefined) continue;
-    // A pinned address goes out as JSON and the plugin reads it back as the object.
-    if (field.type === 'address' && hasAddressPin(value)) continue;
+    // A marked pinned address is read back as the object; an unmarked one as its JSON text.
+    const pinned = pinnedAddressForm(schema, field, value);
+    if (pinned === 'marked') continue;
+    if (pinned === 'text') {
+      text[field.name] = JSON.stringify(value);
+      continue;
+    }
     text[field.name] = Array.isArray(value) ? value.map(toPart) : toPart(value);
   }
   return text;
@@ -183,12 +200,13 @@ export function buildSubmitData(
       continue;
     }
 
-    // Multipart is text-only: send a pinned address (text + map pin) as JSON and
-    // mark it in ADDRESS_PINS_FIELD, so the plugin parses exactly that back. Unpinned values keep their legacy text form,
-    // the same text released plugins read.
-    if (field.type === 'address' && hasAddressPin(value)) {
+    // Multipart is text-only: send a pinned address (text + map pin) as JSON and,
+    // when allowed, list it in ADDRESS_PINS_FIELD so the plugin parses exactly
+    // that back. Unpinned values keep the legacy text released plugins read.
+    const pinned = pinnedAddressForm(schema, field, value);
+    if (pinned) {
       formData.append(field.name, JSON.stringify(value));
-      formData.append(ADDRESS_PINS_FIELD, field.name);
+      if (pinned === 'marked') formData.append(ADDRESS_PINS_FIELD, field.name);
       continue;
     }
 

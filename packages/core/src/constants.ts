@@ -14,10 +14,12 @@ export const DEFAULT_API_PREFIX = '/api/formflow';
 export const STEP_INDICATOR_FIELD = '_step';
 
 /**
- * Multipart field naming each address field sent as JSON because it carries a
- * map pin. The plugin decodes only those; any other text reads as before.
+ * Multipart control key naming each map address field sent as JSON because it
+ * carries a pin. The `__formflow` prefix is reserved by the plugin, so no new
+ * field can use it; on an older form that has a real field of this exact name
+ * the SDK never emits the key. The plugin decodes only the listed map fields.
  */
-export const ADDRESS_PINS_FIELD = '_addressPins';
+export const ADDRESS_PINS_FIELD = '__formflow.pins';
 
 /** Body field that updates an existing save-and-resume draft. */
 export const RESUME_TOKEN_FIELD = '_resumeToken';

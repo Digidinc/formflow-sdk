@@ -154,7 +154,7 @@ describe('multipart forms read a pinned address as the object the plugin decodes
     expect(data.isMultipart).toBe(true);
     if (data.isMultipart) {
       expect(JSON.parse(String(data.formData.get('where')))).toEqual(pinned);
-      expect(data.formData.getAll('_addressPins')).toEqual(['where']);
+      expect(data.formData.getAll('__formflow.pins')).toEqual(['where']);
       expect(data.formData.get('note')).toBe('ring twice');
     }
   });
@@ -170,13 +170,54 @@ describe('multipart forms read a pinned address as the object the plugin decodes
     if (data.isMultipart) {
       expect(data.formData.get('where')).toBe('[object Object]');
       expect(data.formData.has('note')).toBe(false);
-      expect(data.formData.has('_addressPins')).toBe(false);
+      expect(data.formData.has('__formflow.pins')).toBe(false);
     }
     // JSON-shaped text typed into the field is plain text: no marker, so the plugin never decodes it.
     const typed = buildSubmitData(form, { where: '{"street":"1 Main St"}', note: 'x' });
     if (typed.isMultipart) {
       expect(typed.formData.get('where')).toBe('{"street":"1 Main St"}');
-      expect(typed.formData.has('_addressPins')).toBe(false);
+      expect(typed.formData.has('__formflow.pins')).toBe(false);
+    }
+  });
+});
+
+describe('the pins control key never collides with a real field', () => {
+  const pinned = { address: '1 Main St', lat: 1, lng: 2 };
+  const text = (name: string, order: number) => field({ type: 'text', name, label: name, order });
+
+  it('is not emitted when an older form has a real field named like it', () => {
+    const form: FormSchema = { ...mapForm, fields: [...mapForm.fields, text('__formflow.pins', 2)] };
+    const values = { where: pinned, '__formflow.pins': 'a real answer' };
+    const data = buildSubmitData(form, values);
+    expect(data.isMultipart).toBe(true);
+    if (data.isMultipart) {
+      expect(data.formData.getAll('__formflow.pins')).toEqual(['a real answer']);
+      expect(data.formData.get('where')).toBe(JSON.stringify(pinned));
+    }
+    // The plugin then keeps the JSON as text, so visibility and step validation see that text.
+    expect(valuesAsSent(form, values).where).toBe(JSON.stringify(pinned));
+    expect(buildStepValidationBody(form, values, 0).where).toBe(JSON.stringify(pinned));
+  });
+
+  it('is not emitted for a pin on an address field whose map is off', () => {
+    const form: FormSchema = {
+      ...mapForm,
+      fields: [field({ type: 'address', name: 'where', label: 'Where' }), mapForm.fields[1]],
+    };
+    const data = buildSubmitData(form, { where: pinned });
+    if (data.isMultipart) {
+      expect(data.formData.has('__formflow.pins')).toBe(false);
+      expect(data.formData.get('where')).toBe(JSON.stringify(pinned));
+    }
+    expect(valuesAsSent(form, { where: pinned }).where).toBe(JSON.stringify(pinned));
+  });
+
+  it('keeps a field named like the old marker as an ordinary answer', () => {
+    const form: FormSchema = { ...mapForm, fields: [...mapForm.fields, text('_addressPins', 2)] };
+    const data = buildSubmitData(form, { where: pinned, _addressPins: 'a real answer' });
+    if (data.isMultipart) {
+      expect(data.formData.getAll('_addressPins')).toEqual(['a real answer']);
+      expect(data.formData.getAll('__formflow.pins')).toEqual(['where']);
     }
   });
 });
