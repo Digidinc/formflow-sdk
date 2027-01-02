@@ -90,6 +90,9 @@ function FormBody() {
   );
 }
 
+/** Leaflet loads on the first click on "Show map" (its own chunk). */
+const loadLeaflet = () => import('leaflet');
+
 /** Pick the right control per field type. Headless: classes are ours. */
 function renderControl(field: Parameters<NonNullable<React.ComponentProps<typeof FormFlowField>['render']>>[0]) {
   const { type } = field.field;
@@ -99,7 +102,7 @@ function renderControl(field: Parameters<NonNullable<React.ComponentProps<typeof
     return (
       <>
         <textarea {...field.getTextareaProps()} className="ff-input ff-input--area" rows={2} />
-        {hasAddressMap(field.field) && <FormFlowAddressMap name={field.field.name} className="ff-map" />}
+        {hasAddressMap(field.field) && <FormFlowAddressMap name={field.field.name} className="ff-map" leaflet={loadLeaflet} />}
       </>
     );
   }

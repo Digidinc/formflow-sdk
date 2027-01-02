@@ -24,7 +24,8 @@ const leaflet = vi.hoisted(() => {
     }),
   };
 });
-vi.mock('leaflet', () => ({ default: leaflet }));
+
+const loadLeaflet = vi.fn(async () => ({ default: leaflet }));
 
 const schema: FormSchema = {
   title: 'Map',
@@ -59,7 +60,7 @@ describe('<FormFlowAddressMap>', () => {
                 h('pre', { 'data-testid': 'value' }, JSON.stringify(fld.value.value)),
               ],
             }),
-            h(FormFlowAddressMap, { name: 'where', class: 'map' }),
+            h(FormFlowAddressMap, { name: 'where', class: 'map', leaflet: loadLeaflet }),
           ],
         }),
     });
@@ -68,6 +69,7 @@ describe('<FormFlowAddressMap>', () => {
 
     await fireEvent.update(view.getByLabelText('address'), '1 Main St');
     expect(leaflet.map).not.toHaveBeenCalled();
+    expect(loadLeaflet).not.toHaveBeenCalled();
     expect(view.container.querySelector('.map[data-formflow-address-map]')).not.toBeNull();
 
     await fireEvent.click(view.getByRole('button', { name: 'Show map' }));
@@ -80,7 +82,9 @@ describe('<FormFlowAddressMap>', () => {
 
     await fireEvent.click(view.getByRole('button', { name: 'Find on map' }));
     await waitFor(() => expect(value()).toEqual({ address: '2 Main St', lat: 1, lng: 2 }));
-    expect(String((fetch as any).mock.calls.at(-1)[0])).toContain('/forms/map-form/geocode?q=2%20Main%20St');
+    const last = (fetch as any).mock.calls.at(-1);
+    expect(String(last[0])).toContain('/forms/map-form/geocode');
+    expect(JSON.parse(last[1].body)).toEqual({ query: '2 Main St' });
 
     await fireEvent.click(view.getByRole('button', { name: 'Remove pin' }));
     expect(value()).toBe('2 Main St');

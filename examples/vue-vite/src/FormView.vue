@@ -15,6 +15,9 @@ import {
 // (Tailwind-ish) class names. `@formflowjs/vue` ships no CSS — it only computes the
 // `v-bind` prop bags (value, handlers, accessibility, `data-*` state).
 defineProps<{ schema: FormSchema; baseUrl: string }>();
+
+// Leaflet loads on the first click on "Show map" (its own chunk).
+const loadLeaflet = () => import('leaflet');
 </script>
 
 <template>
@@ -45,7 +48,7 @@ defineProps<{ schema: FormSchema; baseUrl: string }>();
             <!-- address: text box + the map when the field has it (Leaflet loads on click) -->
             <template v-if="f.type === 'address'">
               <textarea v-bind="field.inputProps.value" class="ff-input ff-input--area" rows="2" />
-              <FormFlowAddressMap v-if="hasAddressMap(f)" :name="f.name" class="ff-map" />
+              <FormFlowAddressMap v-if="hasAddressMap(f)" :name="f.name" :leaflet="loadLeaflet" class="ff-map" />
             </template>
 
             <!-- textarea -->

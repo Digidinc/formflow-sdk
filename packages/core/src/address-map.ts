@@ -1,19 +1,27 @@
 /**
- * The address field's map, built on Leaflet (an optional peer dependency).
+ * The address field's map, built on Leaflet, which the app supplies.
  *
- * `mountAddressMap` imports Leaflet only when it is called, so bundlers split
- * it out and forms without a map never download it. Call it only after the
- * visitor asks for the map: that is when tiles start loading from `tileUrl`.
- * Leaflet's stylesheet (`leaflet/dist/leaflet.css`) must be loaded by the app.
+ * The SDK never imports Leaflet itself: the app passes a loader such as
+ * `() => import('leaflet')`, so only apps with a map depend on it, bundlers
+ * split it out, and it downloads only when `mountAddressMap` runs. Call it only
+ * after the visitor asks for the map: that is when tiles start loading from
+ * `tileUrl`. Leaflet's stylesheet (`leaflet/dist/leaflet.css`) must be loaded
+ * by the app.
  */
 
+import type * as Leaflet from 'leaflet';
 import type { LatLng, Marker } from 'leaflet';
 import { setAddressLocation } from './address';
 import { isFormFlowError } from './errors';
 import type { FormFlowStore } from './store';
 import type { AddressLocation } from './types';
 
+/** Loads Leaflet, e.g. `() => import('leaflet')`. */
+export type LeafletLoader = () => Promise<unknown>;
+
 export interface MountAddressMapOptions {
+  /** Loads Leaflet on demand, e.g. `() => import('leaflet')`. */
+  leaflet: LeafletLoader;
   tileUrl: string;
   /** Attribution HTML required by the tile provider; always shown. */
   attribution: string;
@@ -45,9 +53,9 @@ export async function mountAddressMap(
   el: HTMLElement,
   options: MountAddressMapOptions
 ): Promise<AddressMapHandle> {
-  const mod = await import('leaflet');
+  const mod = (await options.leaflet()) as { default?: typeof Leaflet } & typeof Leaflet;
   // ESM builds expose named exports; CommonJS interop puts them on `default`.
-  const L = ((mod as unknown as { default?: typeof mod }).default ?? mod) as typeof mod;
+  const L = mod.default ?? mod;
 
   const map = L.map(el, {
     center: options.location ?? [20, 0],
@@ -108,34 +116,66 @@ export async function mountAddressMap(
   };
 }
 
-/** Outcome of {@link findAddressOnMap}. */
-export type FindAddressResult = 'found' | 'not_found' | 'busy' | 'failed';
+/** Outcome of {@link findAddressOnMap}; `'stale'` means the text changed meanwhile, so nothing was pinned. */
+export type FindAddressResult = 'found' | 'not_found' | 'busy' | 'failed' | 'stale';
+
+/** Parts of a structured address that make up a search, in order. */
+const ADDRESS_PARTS = [
+  'street',
+  'street2',
+  'line1',
+  'line2',
+  'city',
+  'state',
+  'region',
+  'province',
+  'postalCode',
+  'postcode',
+  'zip',
+  'country',
+];
+
+/** The text to geocode: the string, an object's `address`, or its known address parts. */
+function searchText(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (!value || typeof value !== 'object') return '';
+  const parts = value as Record<string, unknown>;
+  if (typeof parts.address === 'string') return parts.address.trim();
+  return ADDRESS_PARTS.map((key) => parts[key])
+    .filter((part): part is string => typeof part === 'string' && part.trim() !== '')
+    .map((part) => part.trim())
+    .join(', ');
+}
 
 /**
  * "Find on map": geocode the field's current text through the plugin (one
- * request per click; never call it on keystrokes) and pin the first match.
+ * request per click; never call it on keystrokes) and pin the first match. A
+ * response that arrives after the text changed, or after a newer search
+ * started, is ignored (`'stale'`) so it cannot pin the wrong place.
  */
 export async function findAddressOnMap(
   store: FormFlowStore,
   name: string
 ): Promise<FindAddressResult> {
-  const value = store.getState().values[name];
-  const query = (
-    typeof value === 'string'
-      ? value
-      : Object.entries((value ?? {}) as Record<string, unknown>)
-          .filter(([key, part]) => key !== 'lat' && key !== 'lng' && typeof part === 'string')
-          .map(([, part]) => part)
-          .join(', ')
-  ).trim();
+  const query = searchText(store.getState().values[name]);
   if (query.length < 3) return 'not_found';
+  const ticket = (searches.get(store)?.get(name) ?? 0) + 1;
+  if (!searches.has(store)) searches.set(store, new Map());
+  searches.get(store)!.set(name, ticket);
+  const current = () =>
+    searches.get(store)?.get(name) === ticket && searchText(store.getState().values[name]) === query;
   try {
     const [first] = await store.geocode(query);
+    if (!current()) return 'stale';
     if (!first) return 'not_found';
     const latest = store.getState().values[name];
     store.setFieldValue(name, setAddressLocation(latest, { lat: first.lat, lng: first.lng }));
     return 'found';
   } catch (error) {
+    if (!current()) return 'stale';
     return isFormFlowError(error) && error.code === 'rate_limited' ? 'busy' : 'failed';
   }
 }
+
+/** Latest search per store and field, to drop out-of-order responses. */
+const searches = new WeakMap<FormFlowStore, Map<string, number>>();

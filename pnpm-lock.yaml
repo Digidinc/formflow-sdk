@@ -35,6 +35,9 @@ importers:
       '@vitejs/plugin-vue':
         specifier: ^5.2.1
         version: 5.2.4(vite@5.4.21(@types/node@20.19.43))(vue@3.5.38(typescript@5.9.3))
+      esbuild:
+        specifier: ^0.27.7
+        version: 0.27.7
       happy-dom:
         specifier: ^15.11.7
         version: 15.11.7
@@ -84,6 +87,9 @@ importers:
         specifier: ^18.3.1
         version: 18.3.1(react@18.3.1)
     devDependencies:
+      '@types/leaflet':
+        specifier: ^1.9
+        version: 1.9.23
       '@types/react':
         specifier: ^18.3.12
         version: 18.3.31
@@ -127,9 +133,6 @@ importers:
       '@types/leaflet':
         specifier: ^1.9
         version: 1.9.23
-      leaflet:
-        specifier: ^1.9.4
-        version: 1.9.4
 
   packages/react:
     dependencies:
@@ -142,10 +145,6 @@ importers:
       react-dom:
         specifier: '>=18'
         version: 18.3.1(react@18.3.1)
-    devDependencies:
-      leaflet:
-        specifier: ^1.9.4
-        version: 1.9.4
 
   packages/vue:
     dependencies:
@@ -155,10 +154,6 @@ importers:
       vue:
         specifier: '>=3.4'
         version: 3.5.38(typescript@5.9.3)
-    devDependencies:
-      leaflet:
-        specifier: ^1.9.4
-        version: 1.9.4
 
 packages:
 

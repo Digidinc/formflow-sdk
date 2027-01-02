@@ -6,10 +6,11 @@
  * field value as `lat`/`lng`; keep rendering your own text input for the
  * address itself. Must be used inside `<FormFlow>`.
  *
- * Nothing is requested from the tile server or Leaflet until the visitor
- * clicks a button. Load `leaflet/dist/leaflet.css` in your app. Attributes such
- * as `class` fall through to the wrapper `<div>`; the SDK ships no CSS beyond
- * the map height.
+ * Nothing is requested from the tile server, and Leaflet is not loaded, until
+ * the visitor clicks a button. Pass `:leaflet="() => import('leaflet')"`: the
+ * SDK never imports Leaflet itself, so apps without a map never need it. Load
+ * `leaflet/dist/leaflet.css` in your app. Attributes such as `class` fall
+ * through to the wrapper `<div>`; the SDK ships no CSS beyond the map height.
  */
 
 import {
@@ -30,6 +31,7 @@ import {
   setAddressLocation,
   type AddressMapHandle,
   type FindAddressResult,
+  type LeafletLoader,
 } from '@formflowjs/core';
 import { FORM_FLOW_KEY } from './context';
 
@@ -59,6 +61,8 @@ export const FormFlowAddressMap = defineComponent({
   props: {
     /** The address field's `name`. */
     name: { type: String, required: true },
+    /** Loads Leaflet on the first click: `() => import('leaflet')`. */
+    leaflet: { type: Function as PropType<LeafletLoader>, required: true },
     /** Override the form's `settings.map.tileUrl`. */
     tileUrl: { type: String, default: undefined },
     /** Override the form's `settings.map.attribution`. */
@@ -78,7 +82,7 @@ export const FormFlowAddressMap = defineComponent({
     const location = computed(() => getAddressLocation(state.value.values[props.name]));
     const active = ref(false);
     const searching = ref(false);
-    const status = ref<Exclude<FindAddressResult, 'found'> | null>(null);
+    const status = ref<Exclude<FindAddressResult, 'found' | 'stale'> | null>(null);
     const container = ref<HTMLElement | null>(null);
     let handle: AddressMapHandle | null = null;
     let disposed = false;
@@ -93,6 +97,7 @@ export const FormFlowAddressMap = defineComponent({
       let mounted: AddressMapHandle;
       try {
         mounted = await mountAddressMap(container.value, {
+          leaflet: props.leaflet,
           tileUrl: props.tileUrl ?? settings?.tileUrl ?? '',
           attribution: props.attribution ?? settings?.attribution ?? '',
           location: getAddressLocation(current()),
@@ -123,7 +128,7 @@ export const FormFlowAddressMap = defineComponent({
       status.value = null;
       const result = await findAddressOnMap(store, props.name);
       searching.value = false;
-      if (result !== 'found') status.value = result;
+      if (result !== 'found' && result !== 'stale') status.value = result;
     };
 
     return () => {

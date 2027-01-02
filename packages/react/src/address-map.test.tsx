@@ -31,7 +31,8 @@ const leaflet = vi.hoisted(() => {
   };
   return api;
 });
-vi.mock('leaflet', () => ({ default: leaflet }));
+
+const loadLeaflet = vi.fn(async () => ({ default: leaflet }));
 
 const schema = (geocoding: boolean, map = true): FormSchema => ({
   title: 'Map',
@@ -58,7 +59,7 @@ function Form({ form, fetch }: { form: FormSchema; fetch?: typeof globalThis.fet
           </>
         )}
       </FormFlowField>
-      <FormFlowAddressMap name="where" className="map" />
+      <FormFlowAddressMap name="where" className="map" leaflet={loadLeaflet} />
     </FormFlowProvider>
   );
 }
@@ -77,9 +78,11 @@ describe('<FormFlowAddressMap>', () => {
     fireEvent.change(screen.getByLabelText('address'), { target: { value: '1 Main St' } });
     expect(leaflet.map).not.toHaveBeenCalled();
     expect(leaflet.tileLayer).not.toHaveBeenCalled();
+    expect(loadLeaflet).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show map' }));
     await waitFor(() => expect(leaflet.map).toHaveBeenCalled());
+    expect(loadLeaflet).toHaveBeenCalledTimes(1);
     expect(leaflet.tileLayer).toHaveBeenCalledWith(
       'https://t/{z}/{x}/{y}.png',
       expect.objectContaining({ attribution: 'OSM' })
@@ -100,9 +103,9 @@ describe('<FormFlowAddressMap>', () => {
   });
 
   it('finds the typed address through the plugin and reports misses', async () => {
-    const fetch = vi.fn(async (url: string) =>
+    const fetch = vi.fn(async (url: string, init?: RequestInit) =>
       new Response(
-        JSON.stringify({ data: url.includes('Nowhere') ? [] : [{ label: 'x', lat: 1, lng: 2 }] }),
+        JSON.stringify({ data: String(init?.body ?? '').includes('Nowhere') ? [] : [{ label: 'x', lat: 1, lng: 2 }] }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       )
     ) as unknown as typeof globalThis.fetch;

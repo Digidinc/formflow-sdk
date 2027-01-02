@@ -11,6 +11,8 @@ import {
   setAddressLocation,
   setAddressText,
   validateFieldType,
+  evaluateConditional,
+  partitionFieldsByVisibility,
   type FormSchema,
 } from './index';
 import { field } from './__fixtures__/forms';
@@ -59,7 +61,6 @@ const leaflet = vi.hoisted(() => {
   };
   return api;
 });
-vi.mock('leaflet', () => ({ default: leaflet }));
 
 const mapForm: FormSchema = {
   title: 'Map',
@@ -134,7 +135,10 @@ describe('geocode', () => {
     await expect(client.geocode!('map-form', 'Montréal QC')).resolves.toEqual([
       { label: 'Montreal', lat: 45.5, lng: -73.6 },
     ]);
-    expect(fetch.mock.calls[0][0]).toBe('https://cms/api/formflow/forms/map-form/geocode?q=Montr%C3%A9al%20QC');
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://cms/api/formflow/forms/map-form/geocode');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({ query: 'Montréal QC' });
   });
 
   it('pins the first match, and reports busy / not found / failure', async () => {
@@ -154,12 +158,75 @@ describe('geocode', () => {
     expect((await run(none, 'ab')).result).toBe('not_found');
     expect(none.mock.calls.some(([url]) => String(url).includes('/geocode'))).toBe(false);
   });
+
+  it('searches only the address parts of a structured value', async () => {
+    const fetch = okFetch({ data: [] });
+    const store = createFormStore(mapForm, { client: createFormFlowClient({ baseUrl: '', fetch }) });
+    store.setFieldValue('where', { street: '1 Main St', note: 'ring twice', city: 'Springfield', phone: '555' });
+    await findAddressOnMap(store, 'where');
+    const geo = fetch.mock.calls.find(([url]) => String(url).includes('/geocode')) as unknown as [string, RequestInit];
+    expect(JSON.parse(String(geo[1].body))).toEqual({ query: '1 Main St, Springfield' });
+  });
+
+  it('ignores a response that arrives after the text changed or a newer search started', async () => {
+    let release: Array<(r: Response) => void> = [];
+    const fetch = vi.fn((url: string) =>
+      String(url).includes('/geocode')
+        ? new Promise<Response>((resolve) => release.push(resolve))
+        : Promise.resolve(new Response(null, { status: 204 }))
+    );
+    const store = createFormStore(mapForm, { client: createFormFlowClient({ baseUrl: '', fetch: fetch as any }) });
+    const answer = (lat: number) =>
+      new Response(JSON.stringify({ data: [{ label: 'x', lat, lng: lat }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+
+    // Text changes while the search is in flight: the old answer must not pin.
+    store.setFieldValue('where', 'Old Street');
+    const first = findAddressOnMap(store, 'where');
+    await settle();
+    store.setFieldValue('where', 'New Street');
+    release[0](answer(1));
+    expect(await first).toBe('stale');
+    expect(store.getState().values.where).toBe('New Street');
+
+    // Two searches for the same text: only the newer one counts, even if it answers first.
+    release = [];
+    const older = findAddressOnMap(store, 'where');
+    await settle();
+    const newer = findAddressOnMap(store, 'where');
+    await settle();
+    release[1](answer(2));
+    expect(await newer).toBe('found');
+    release[0](answer(3));
+    expect(await older).toBe('stale');
+    expect(store.getState().values.where).toEqual({ address: 'New Street', lat: 2, lng: 2 });
+  });
+});
+
+describe('conditions on an address with a pin (server parity)', () => {
+  it('compare the text, and a pin alone is not empty', () => {
+    const rule = (operator: string, value?: string) => ({ field: 'where', operator, value }) as any;
+    const pinned = { where: { address: '1 Main St', lat: 1, lng: 2 } };
+    expect(evaluateConditional(rule('contains', 'Main'), pinned, 'address')).toBe(true);
+    expect(evaluateConditional(rule('equals', '1 Main St'), pinned, 'address')).toBe(true);
+    expect(evaluateConditional(rule('not_equals', '1 Main St'), pinned, 'address')).toBe(false);
+    expect(evaluateConditional(rule('is_not_empty'), { where: { address: '', lat: 1, lng: 2 } }, 'address')).toBe(true);
+    const form: FormSchema = {
+      ...mapForm,
+      fields: [mapForm.fields[0], field({ type: 'text', name: 'note', label: 'Note', order: 2, conditional: rule('contains', 'Main') })],
+    };
+    expect(partitionFieldsByVisibility(form.fields, pinned).visible.map((f) => f.name)).toContain('note');
+  });
 });
 
 describe('mountAddressMap', () => {
   it('loads Leaflet on demand, places and drags the pin, and syncs outside changes', async () => {
     const onChange = vi.fn();
     const handle = await mountAddressMap({} as HTMLElement, {
+      leaflet: async () => ({ default: leaflet }),
       tileUrl: 'https://t/{z}/{x}/{y}.png',
       attribution: 'OSM',
       location: null,

@@ -7,9 +7,11 @@
  * has geocoding) and "Remove pin". The pin is stored in the field value as
  * `lat`/`lng`; keep rendering your own text input for the address itself.
  *
- * Nothing is requested from the tile server or Leaflet until the visitor
- * clicks a button. Load `leaflet/dist/leaflet.css` in your app. Extra props go
- * on the wrapper `<div>`; the SDK ships no CSS beyond the map height.
+ * Nothing is requested from the tile server, and Leaflet is not loaded, until
+ * the visitor clicks a button. Pass `leaflet={() => import('leaflet')}`: the
+ * SDK never imports Leaflet itself, so apps without a map never need it. Load
+ * `leaflet/dist/leaflet.css` in your app. Extra props go on the wrapper
+ * `<div>`; the SDK ships no CSS beyond the map height.
  */
 
 import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
@@ -20,6 +22,7 @@ import {
   setAddressLocation,
   type AddressMapHandle,
   type FindAddressResult,
+  type LeafletLoader,
 } from '@formflowjs/core';
 import { useFormFlowStoreContext, useStoreState } from './useFormFlowStore';
 
@@ -47,6 +50,8 @@ export const DEFAULT_ADDRESS_MAP_LABELS: AddressMapLabels = {
 export interface FormFlowAddressMapProps extends Omit<HTMLAttributes<HTMLDivElement>, 'children'> {
   /** The address field's `name`. */
   name: string;
+  /** Loads Leaflet on the first click: `() => import('leaflet')`. */
+  leaflet: LeafletLoader;
   /** Override the form's `settings.map.tileUrl`. */
   tileUrl?: string;
   /** Override the form's `settings.map.attribution`. */
@@ -58,6 +63,7 @@ export interface FormFlowAddressMapProps extends Omit<HTMLAttributes<HTMLDivElem
 
 export function FormFlowAddressMap({
   name,
+  leaflet,
   tileUrl,
   attribution,
   height = 300,
@@ -74,7 +80,7 @@ export function FormFlowAddressMap({
 
   const [active, setActive] = useState(false);
   const [searching, setSearching] = useState(false);
-  const [status, setStatus] = useState<Exclude<FindAddressResult, 'found'> | null>(null);
+  const [status, setStatus] = useState<Exclude<FindAddressResult, 'found' | 'stale'> | null>(null);
   const container = useRef<HTMLDivElement>(null);
   const handle = useRef<AddressMapHandle | null>(null);
 
@@ -82,6 +88,7 @@ export function FormFlowAddressMap({
     if (!active || !container.current) return;
     let cancelled = false;
     void mountAddressMap(container.current, {
+      leaflet,
       tileUrl: tiles,
       attribution: credit,
       location: getAddressLocation(store.getState().values[name]),
@@ -117,7 +124,7 @@ export function FormFlowAddressMap({
     setStatus(null);
     const result = await findAddressOnMap(store, name);
     setSearching(false);
-    if (result !== 'found') setStatus(result);
+    if (result !== 'found' && result !== 'stale') setStatus(result);
   };
 
   if (!tiles) return null;

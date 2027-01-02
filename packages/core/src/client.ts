@@ -104,7 +104,8 @@ export interface FormFlowClient {
    */
   loadPartial(slug: string, resumeToken: string, opts?: { signal?: AbortSignal }): Promise<PartialResumeResult>;
   /**
-   * Look up an address for the form's address map (`GET /forms/:slug/geocode`).
+   * Look up an address for the form's address map (`POST /forms/:slug/geocode`;
+   * the address travels in the body, never the URL).
    * Rejects with `code: 'rate_limited'` while the server's 1 request/second
    * budget is used, and `not_found` when geocoding is off.
    */
@@ -286,8 +287,12 @@ export function createFormFlowClient(opts: FormFlowClientOptions): FormFlowClien
     },
 
     async geocode(slug, query, geoOpts = {}) {
-      const url = `${formUrl(slug)}/geocode?q=${encodeURIComponent(query)}`;
-      return jsonRequest<GeocodeResult[]>(url, { method: 'GET', signal: geoOpts.signal });
+      return jsonRequest<GeocodeResult[]>(`${formUrl(slug)}/geocode`, {
+        method: 'POST',
+        body: JSON.stringify({ query }),
+        signal: geoOpts.signal,
+        headers: { 'Content-Type': 'application/json' },
+      });
     },
   };
 }

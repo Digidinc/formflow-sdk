@@ -103,6 +103,7 @@ export {
   mountAddressMap,
   findAddressOnMap,
   type MountAddressMapOptions,
+  type LeafletLoader,
   type AddressMapHandle,
   type FindAddressResult,
 } from './address-map';

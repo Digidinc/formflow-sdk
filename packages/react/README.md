@@ -20,7 +20,7 @@ npm i @formflowjs/react @formflowjs/core
 | `<FormFlowField name="…" render={…}>` | Per-field binding; render prop **or** children-as-function. Exposes `value/errors/error/invalid/touched/dirty/visible`, `setValue/setTouched`, and prop getters. |
 | `<FormFlowStep render={…}>` | Multi-step controller: `{ index, total, fields, fieldsWithLayout, isFirst, isLast, getNextProps(), getPrevProps(), getSubmitProps() }`. |
 | `<FormFlowLayoutBlock field={f} />` | Renders a heading, paragraph or divider from `fieldsWithLayout` as `<h1>`–`<h4>`, `<p>` or `<hr>`. Content is plain text (never HTML); input fields render nothing. |
-| `<FormFlowAddressMap name="where" />` | The map of an address field with the map on (`hasAddressMap(field)`): a **Show map** button, then a Leaflet map where the visitor places or drags a pin, plus **Find on map** (when `settings.map.geocoding`) and **Remove pin**. The pin is stored in the value as `lat`/`lng`; keep your own text input for the address. See [Address map](#address-map). |
+| `<FormFlowAddressMap name="where" leaflet={() => import('leaflet')} />` | The map of an address field with the map on (`hasAddressMap(field)`): a **Show map** button, then a Leaflet map where the visitor places or drags a pin, plus **Find on map** (when `settings.map.geocoding`) and **Remove pin**. The pin is stored in the value as `lat`/`lng`; keep your own text input for the address. See [Address map](#address-map). |
 | `<FormFlowHoneypot />` | Renders the schema's honeypot input (visually hidden, `aria-hidden`, `tabindex=-1`, autocomplete off). |
 
 ### `FormFlowField` prop getters
@@ -285,7 +285,7 @@ import { FormFlowStep, FormFlowField } from '@formflowjs/react';
 An address field whose map is on (`hasAddressMap(field)`, Pro) gets `settings.map` in the schema. Render your normal text input, then add the map:
 
 ```bash
-npm i leaflet   # optional peer dependency, only needed for forms with a map
+npm i leaflet   # only for apps with a map; the SDK itself never imports it
 ```
 
 ```tsx
@@ -293,12 +293,15 @@ import 'leaflet/dist/leaflet.css'; // Leaflet's own stylesheet; the map is broke
 import { FormFlowAddressMap, FormFlowField, hasAddressMap } from '@formflowjs/react';
 
 <FormFlowField name="where">{(f) => <textarea {...f.getTextareaProps()} />}</FormFlowField>
-{hasAddressMap(field) && <FormFlowAddressMap name="where" height={320} />}
+const loadLeaflet = () => import('leaflet'); // your bundler splits Leaflet into its own chunk
+
+{hasAddressMap(field) && <FormFlowAddressMap name="where" leaflet={loadLeaflet} height={320} />}
 ```
 
-- **Lazy and private.** The component renders only buttons at first. Leaflet is loaded with a dynamic `import()`, which bundlers split out, and tiles are requested from `settings.map.tileUrl` only after the visitor clicks **Show map** or **Find on map**. Forms without a map never load Leaflet.
+- **Lazy, optional and private.** The component renders only buttons at first. It calls your `leaflet` loader, and tiles are requested from `settings.map.tileUrl`, only after the visitor clicks **Show map** or **Find on map**. The SDK contains no reference to Leaflet, so apps without a map build and run without it installed.
+- **Licence.** Leaflet is BSD-2-Clause: if you ship it, include its notice (the examples emit `THIRD-PARTY-NOTICES.txt` next to the build).
 - **Value.** Placing a pin turns `'1 Main St'` into `{ address: '1 Main St', lat, lng }`. Removing it turns the value back into the string. The prop getters show and edit only the text, so typing never drops the pin. Use `getAddressLocation(value)` and `setAddressLocation(value, loc)` to read or set the pin yourself.
-- **Find on map** sends one request to the plugin per click (`GET /forms/:slug/geocode`), and the plugin does the geocoding on the server. There is no autocomplete, as the Nominatim usage policy requires. Misses and the plugin's 1-request-per-second limit show up as a short `role="status"` message.
+- **Find on map** sends one request to the plugin per click (`POST /forms/:slug/geocode`, the address in the body), and the plugin does the geocoding on the server. There is no autocomplete. A structured value is searched by its address parts only (`address`, or `street`, `city`, `postalCode`, `country` and similar). An answer that arrives after the text changed, or after a newer search, is ignored. Misses and the plugin's rate limits show up as a short `role="status"` message.
 - **Options.** `tileUrl`, `attribution` and `height` override the defaults. `labels` translates the button and status texts (see `DEFAULT_ADDRESS_MAP_LABELS`). Extra props go on the wrapper `<div data-formflow-address-map>`.
 - **Keyboard and screen readers.** Placing a pin takes a pointer. The text address and **Find on map** work from the keyboard, and the text stays the main answer.
 
