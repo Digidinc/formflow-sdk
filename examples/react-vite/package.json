@@ -1,6 +1,6 @@
 {
   "name": "@formflowjs/example-react-vite",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "private": true,
   "type": "module",
   "description": "Minimal Vite + React 18 example that fetches a FormFlow form by slug and renders it headlessly.",
